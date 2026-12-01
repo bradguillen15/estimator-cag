@@ -126,6 +126,7 @@ app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
+scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections (billed embeddings, never in CI)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes

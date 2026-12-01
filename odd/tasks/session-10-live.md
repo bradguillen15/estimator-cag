@@ -38,7 +38,7 @@ Runner: `pnpm test:api` (`scripts/ci/api.sh`, `uv run pytest`). Pre-commit runs 
 - [x] T3 Structured-output LLM method in `app/services/llm/` (JSON schema via LiteLLM) and LLM transform path. Route: delegated writer. Commit: d5c52c0. Evidence: `uv run pytest` all green, pre-commit green; `StructuredLLMProvider.complete_structured` + sync `transform_query(query, provider, ...)`.
 - [x] T4 Multi-index persistence — migration `0005`, models, repository, `ChunkStore` collection/filter params, fakes and tests. Route: delegated writer. Commit: 35299c0. Evidence: `uv run pytest` all green; `alembic upgrade 0004:head --sql` and downgrade `--sql` render; NOT run against a live Postgres (manual check pending). `Collection` enum in `embedding_pipeline/schemas.py`; `collection=`/`chunk_types=` kwargs on `search`/`search_lexical`, `collection=`/`chunk_type=` on `add_document_with_chunks`.
 - [x] T5 Collections registry + router (explicit → rules → LLM classifier → all). Route: delegated writer. Commit: see git log. Evidence: `uv run pytest` all green; 11 new tests (`test_collections.py`, `test_collection_router.py`). `collections.py` (specs, `HardFilters`, `match_rules`) and `collection_router.py` (sync `route(query, provider, explicit=, enabled=, max_targets=, model=)` -> `RoutingDecision`, level explicit/rules/classifier/fallback/disabled).
-- [ ] T6 Multi-index corpus — `transcripts_sample.json`, `technical_docs_sample.json`, ingest script. Route: delegated writer.
+- [x] T6 Multi-index corpus — `transcripts_sample.json`, `technical_docs_sample.json`, ingest script. Route: delegated writer. Commit: see git log. Evidence: `uv run pytest` all green; 3 new tests (`test_multi_index_corpus.py`: json -> chunks, ingest through `FakeChunkStore` with fake embedder, idempotent re-run). Samples copied verbatim (English, 5 transcripts TR-*, 4 docs DOC-*). Script `scripts/s10/build_multi_index_corpus.py` NOT run (billed embeddings, needs Postgres).
 - [ ] T7 Advanced pipeline + endpoint (route → transform → per-collection hybrid → fuse → rerank → decay). Route: delegated writer.
 - [ ] T8 Retrieval eval extension (configs E–H, golden Q6–Q8, `relevant_source_ids`, REPORT). Route: delegated writer.
 - [ ] T9 Task-level hours — task corpus generator + data, `chunk_type` filter, `task_hours.py`, router, schemas. Route: delegated writer.
@@ -61,4 +61,4 @@ Delegation trigger evidence: understanding needed 4+ files (mapping delegated); 
 
 ## Next step
 
-T6.
+T7.
