@@ -6,21 +6,24 @@
       "BUD-2024-005",
       "BUD-2024-006",
       "BUD-2024-017"
-    ]
+    ],
+    "ground_truth": "Reference derived only from the recorded estimated_hours of the relevant historical budgets in data/budgets_sample.json. BUD-2024-005 (Headless e-commerce storefront with personalized recommendations): 460h in total (CATALOG-001 Product catalog API 150h; CART-002 Cart and checkout service 140h; RECO-003 Personalized recommendations 110h; STORE-004 Storefront PWA 60h). BUD-2024-006 (Multi-vendor marketplace with vendor payouts and dispute handling): 540h in total (VENDOR-001 Vendor onboarding and KYC 130h; ORDER-002 Split order management 170h; PAYOUT-003 Vendor payouts engine 140h; DISP-004 Dispute and refund handling 100h). BUD-2024-017 (Bare-bones e-commerce MVP scoped in one-line tickets): 140h in total (MVP-001 Login page 16h; MVP-002 Product list 20h; MVP-003 Cart 24h; MVP-004 Checkout 40h; MVP-005 Order email 12h; MVP-006 Admin page 28h). Recorded totals of the relevant budgets range from 140h to 540h."
   },
   {
     "id": "q2",
     "query": "Mobile banking app with secure OAuth login, account overview and PSD2 open banking compliance",
     "relevant_budget_ids": [
       "BUD-2024-001"
-    ]
+    ],
+    "ground_truth": "Reference derived only from the recorded estimated_hours of the relevant historical budgets in data/budgets_sample.json. BUD-2024-001 (Mobile banking API with OAuth 2.0 authentication and PSD2 compliance): 480h in total (AUTH-001 OAuth 2.0 authentication backend 120h; PSD2-002 PSD2 open banking connectors 160h; TXN-003 Transaction ledger service 140h; NOTIF-004 Push and email notifications 60h). Recorded totals of the relevant budgets range from 480h."
   },
   {
     "id": "q3",
     "query": "Telehealth platform where patients book appointments and have video consultations with doctors",
     "relevant_budget_ids": [
       "BUD-2024-009"
-    ]
+    ],
+    "ground_truth": "Reference derived only from the recorded estimated_hours of the relevant historical budgets in data/budgets_sample.json. BUD-2024-009 (Patient appointment and telemedicine platform with HL7/FHIR integration): 560h in total (FHIR-001 FHIR integration layer 190h; APPT-002 Appointment scheduling 150h; VIDEO-003 Telemedicine video sessions 160h; CONSENT-004 Consent and audit module 60h). Recorded totals of the relevant budgets range from 560h."
   },
   {
     "id": "q4",
@@ -28,7 +31,8 @@
     "relevant_budget_ids": [
       "BUD-2024-013",
       "BUD-2024-015"
-    ]
+    ],
+    "ground_truth": "Reference derived only from the recorded estimated_hours of the relevant historical budgets in data/budgets_sample.json. BUD-2024-013 (Factory IoT telemetry and predictive maintenance system): 500h in total (TELE-001 Sensor telemetry ingestion 170h; PRED-002 Predictive maintenance models 200h; SCADA-003 SCADA dashboard integration 130h). BUD-2024-015 (Energy grid monitoring and demand-response platform): 540h in total (METER-001 Smart meter data pipeline 200h; DR-002 Demand-response engine 200h; FORECAST-003 Load forecasting service 140h). Recorded totals of the relevant budgets range from 500h to 540h."
   },
   {
     "id": "q5",
@@ -36,7 +40,8 @@
     "relevant_budget_ids": [
       "BUD-2024-003",
       "BUD-2024-006"
-    ]
+    ],
+    "ground_truth": "Reference derived only from the recorded estimated_hours of the relevant historical budgets in data/budgets_sample.json. BUD-2024-003 (Real-time payments gateway with fraud detection and reconciliation): 600h in total (GATE-001 Payment gateway core 220h; FRAUD-002 Real-time fraud detection 200h; RECON-003 Settlement reconciliation 120h; DASH-004 Merchant dashboard 60h). BUD-2024-006 (Multi-vendor marketplace with vendor payouts and dispute handling): 540h in total (VENDOR-001 Vendor onboarding and KYC 130h; ORDER-002 Split order management 170h; PAYOUT-003 Vendor payouts engine 140h; DISP-004 Dispute and refund handling 100h). Recorded totals of the relevant budgets range from 540h to 600h."
   },
   {
     "id": "q6",

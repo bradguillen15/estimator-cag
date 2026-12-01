@@ -81,3 +81,17 @@ def test_max_achievable_is_capped_by_relevant_chunks_and_top() -> None:
 def test_percentile() -> None:
     assert percentile([1.0, 2.0, 3.0, 4.0, 100.0], 95) == 100.0
     assert percentile([5.0], 95) == 5.0
+
+
+def test_ground_truth_is_derived_from_recorded_budget_hours() -> None:
+    """q1-q5 carry a generation ground truth built only from the relevant budgets' recorded hours (session 11)."""
+    budgets = {b["budget_id"]: b for b in json.loads((ROOT / "data/budgets_sample.json").read_text("utf-8"))}
+    with_truth = [e for e in load_golden() if "ground_truth" in e]
+    assert [e["id"] for e in with_truth] == ["q1", "q2", "q3", "q4", "q5"]
+    for entry in with_truth:
+        for budget_id in entry["relevant_budget_ids"]:
+            budget = budgets[budget_id]
+            assert budget_id in entry["ground_truth"]
+            assert f"{budget['total_estimated_hours']}h in total" in entry["ground_truth"]
+            for component in budget["components"]:
+                assert f"{component['component_id']} {component['name']} {component['estimated_hours']}h" in entry["ground_truth"]
