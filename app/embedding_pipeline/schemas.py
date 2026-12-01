@@ -8,6 +8,7 @@ the HTTP responses carry identifiers and metrics, never vectors (session 8).
 from __future__ import annotations
 
 from datetime import date
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -15,6 +16,17 @@ from pydantic import BaseModel, Field
 # Closed universe of client sectors present in the sample dataset. Kept as a
 # Literal so a typo or an unexpected sector fails validation loudly instead of
 # silently leaking into the metadata.
+class Collection(StrEnum):
+    """Chunk collections (session 10 multi-index): one table, metadata schema and vector index each.
+
+    Lives here so the retrieval layer and the persistence layer share it without importing each other.
+    """
+
+    BUDGETS = "budgets"
+    TRANSCRIPTS = "transcripts"
+    TECHNICAL_DOCS = "technical_docs"
+
+
 Sector = Literal["finance", "ecommerce", "healthcare", "industrial"]
 Complexity = Literal["low", "medium", "high"]
 

@@ -40,7 +40,7 @@ def test_build_async_engine_is_lazy() -> None:
 
 
 def test_models_declare_expected_tables() -> None:
-    assert set(Base.metadata.tables) == {"pseudonym_mappings", "ingestion_jobs", "documents", "chunks"}
+    assert set(Base.metadata.tables) == {"pseudonym_mappings", "ingestion_jobs", "documents", "chunks", "transcript_chunks", "technical_doc_chunks"}
     mappings = Base.metadata.tables["pseudonym_mappings"]
     assert {c.name for c in mappings.columns} == {
         "id", "entity_type", "original_hash", "pseudonym", "created_at",

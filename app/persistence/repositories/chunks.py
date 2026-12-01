@@ -11,35 +11,66 @@ from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.embedding_pipeline.schemas import EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
 from app.embedding_pipeline.store import BUDGET_COMPONENT, DuplicateDocumentError
-from app.persistence.models import EMBEDDING_DIMENSIONS, ChunkRow, DocumentRow
+from app.persistence.models import (
+    EMBEDDING_DIMENSIONS,
+    ChunkRow,
+    DocumentRow,
+    TechnicalDocChunkRow,
+    TranscriptChunkRow,
+)
 
 
-def _search_statement(query_vector: list[float], k: int) -> Select:
+_MODEL_BY_COLLECTION: dict[Collection, type[ChunkRow | TranscriptChunkRow | TechnicalDocChunkRow]] = {
+    Collection.BUDGETS: ChunkRow,
+    Collection.TRANSCRIPTS: TranscriptChunkRow,
+    Collection.TECHNICAL_DOCS: TechnicalDocChunkRow,
+}
+
+
+def _model_for(collection: Collection) -> type[ChunkRow | TranscriptChunkRow | TechnicalDocChunkRow]:
+    return _MODEL_BY_COLLECTION[collection]
+
+
+def _search_statement(
+    query_vector: list[float],
+    k: int,
+    collection: Collection = Collection.BUDGETS,
+    chunk_types: list[str] | None = None,
+) -> Select:
     """k-NN statement ordered by cosine distance on the ``halfvec`` cast of the embedding.
 
-    The cast must match the expression of ``chunks_embedding_halfvec_idx`` (migration 0003) exactly; otherwise the
-    planner silently ignores the HNSW index and falls back to a sequential scan.
+    The cast must match the expression of the collection's ``*_embedding_halfvec_idx`` (migrations 0003 / 0005)
+    exactly; otherwise the planner silently ignores the HNSW index and falls back to a sequential scan.
     """
-    distance = cast(ChunkRow.embedding, HALFVEC(EMBEDDING_DIMENSIONS)).cosine_distance(query_vector)
-    return (
+    model = _model_for(collection)
+    distance = cast(model.embedding, HALFVEC(EMBEDDING_DIMENSIONS)).cosine_distance(query_vector)
+    stmt = (
         select(
-            ChunkRow.id,
-            ChunkRow.document_id,
-            ChunkRow.chunk_type,
-            ChunkRow.content,
-            ChunkRow.metadata_,
+            model.id,
+            model.document_id,
+            model.chunk_type,
+            model.content,
+            model.metadata_,
             distance.label("distance"),
         )
-        .where(ChunkRow.embedding.is_not(None))
+        .where(model.embedding.is_not(None))
         .order_by(distance)
         .limit(k)
     )
+    if chunk_types is not None:
+        stmt = stmt.where(model.chunk_type.in_(chunk_types))
+    return stmt
 
 
-def _lexical_statement(query_text: str, k: int) -> Select:
-    """Full-text statement over ``content_tsv`` (GIN index of migration 0004), OR semantics.
+def _lexical_statement(
+    query_text: str,
+    k: int,
+    collection: Collection = Collection.BUDGETS,
+    chunk_types: list[str] | None = None,
+) -> Select:
+    """Full-text statement over ``content_tsv`` (GIN index of migrations 0004 / 0005), OR semantics.
 
     ``plainto_tsquery`` sanitizes arbitrary user text (no operator injection) but joins the terms with ``&``; the
     ``replace`` turns it into ``|`` so a long project description matches any of its terms and ``ts_rank_cd``
@@ -52,18 +83,22 @@ def _lexical_statement(query_text: str, k: int) -> Select:
         ),
         TSQUERY,
     )
-    return (
+    model = _model_for(collection)
+    stmt = (
         select(
-            ChunkRow.id,
-            ChunkRow.document_id,
-            ChunkRow.chunk_type,
-            ChunkRow.content,
-            ChunkRow.metadata_,
+            model.id,
+            model.document_id,
+            model.chunk_type,
+            model.content,
+            model.metadata_,
         )
-        .where(ChunkRow.content_tsv.op("@@")(tsquery))
-        .order_by(func.ts_rank_cd(ChunkRow.content_tsv, tsquery).desc(), ChunkRow.id)
+        .where(model.content_tsv.op("@@")(tsquery))
+        .order_by(func.ts_rank_cd(model.content_tsv, tsquery).desc(), model.id)
         .limit(k)
     )
+    if chunk_types is not None:
+        stmt = stmt.where(model.chunk_type.in_(chunk_types))
+    return stmt
 
 
 class SqlChunkStoreTransaction:
@@ -83,7 +118,10 @@ class SqlChunkStoreTransaction:
         document_type: str,
         metadata: dict,
         chunks: list[EmbeddedChunk],
+        collection: Collection = Collection.BUDGETS,
+        chunk_type: str = BUDGET_COMPONENT,
     ) -> int:
+        model = _model_for(collection)
         document = DocumentRow(source_path=source_path, document_type=document_type, metadata_=metadata)
         try:
             # Savepoint: a unique violation rolls back only this insert, so the lookup below still works.
@@ -96,9 +134,9 @@ class SqlChunkStoreTransaction:
                 raise
             raise DuplicateDocumentError(existing_id) from None
         self._session.add_all(
-            ChunkRow(
+            model(
                 document_id=document.id,
-                chunk_type=BUDGET_COMPONENT,
+                chunk_type=chunk_type,
                 content=chunk.text,
                 embedding=chunk.embedding,
                 metadata_={"chunk_id": chunk.chunk_id, "token_count": chunk.token_count, **chunk.metadata},
@@ -118,15 +156,22 @@ class PostgresChunkStore:
         async with self._session_factory() as session, session.begin():
             yield SqlChunkStoreTransaction(session)
 
-    async def search(self, query_vector: list[float], k: int) -> list[SearchHit]:
-        """k-NN by cosine distance (pgvector ``<=>``), served by the HNSW halfvec index (migration 0003).
+    async def search(
+        self,
+        query_vector: list[float],
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
+        """k-NN by cosine distance (pgvector ``<=>``), served by the collection's HNSW halfvec index (migrations 0003 / 0005).
 
         Cosine rather than L2 or inner product: OpenAI embeddings are normalized, so the ranking would match, but
         cosine is the RAG convention and matches the ``halfvec_cosine_ops`` operator class of the index. The index
         is an expression index, so the ORDER BY must use the exact same ``embedding::halfvec(1536)`` cast and a
         cosine operator; anything else (plain ``embedding <=> q``, ``<->``) is silently a sequential scan.
         """
-        stmt = _search_statement(query_vector, k)
+        stmt = _search_statement(query_vector, k, collection, chunk_types)
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()
         return [
@@ -141,9 +186,16 @@ class PostgresChunkStore:
             for row in rows
         ]
 
-    async def search_lexical(self, query_text: str, k: int) -> list[SearchHit]:
+    async def search_lexical(
+        self,
+        query_text: str,
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
         """Full-text search (``content_tsv @@ tsquery``, GIN-served), ranked by ``ts_rank_cd``; no distance."""
-        stmt = _lexical_statement(query_text, k)
+        stmt = _lexical_statement(query_text, k, collection, chunk_types)
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).all()
         return [

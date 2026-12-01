@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-from app.embedding_pipeline.schemas import EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
 from app.embedding_pipeline.store import BUDGET_COMPONENT, DuplicateDocumentError
 
 
@@ -18,6 +18,8 @@ class StoredDocument:
     document_type: str
     metadata: dict
     chunks: list[EmbeddedChunk]
+    collection: Collection = Collection.BUDGETS
+    chunk_type: str = BUDGET_COMPONENT
 
 
 @dataclass
@@ -39,39 +41,59 @@ class FakeChunkStore:
             self.open_transactions -= 1
         self.documents.extend(tx.pending)
 
-    async def search(self, query_vector: list[float], k: int) -> list[SearchHit]:
+    def _chunks(self, collection: Collection, chunk_types: list[str] | None):
+        for document in self.documents:
+            if document.collection != collection:
+                continue
+            if chunk_types is not None and document.chunk_type not in chunk_types:
+                continue
+            for index, chunk in enumerate(document.chunks):
+                yield document, index, chunk
+
+    async def search(
+        self,
+        query_vector: list[float],
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
         hits = [
             SearchHit(
                 chunk_id=document.id * 1000 + index,
                 document_id=document.id,
-                chunk_type=BUDGET_COMPONENT,
+                chunk_type=document.chunk_type,
                 content=chunk.text,
                 distance=_cosine_distance(query_vector, chunk.embedding),
                 metadata=chunk.metadata,
             )
-            for document in self.documents
-            for index, chunk in enumerate(document.chunks)
+            for document, index, chunk in self._chunks(collection, chunk_types)
         ]
         return sorted(hits, key=lambda hit: hit.distance)[:k]
 
-
-    async def search_lexical(self, query_text: str, k: int) -> list[SearchHit]:
+    async def search_lexical(
+        self,
+        query_text: str,
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
         """OR-semantics term overlap: stands in for ``ts_rank_cd`` (no distance, like the Postgres store)."""
         terms = set(query_text.lower().split())
         scored = []
-        for document in self.documents:
-            for index, chunk in enumerate(document.chunks):
-                overlap = len(terms & set(chunk.text.lower().split()))
-                if overlap:
-                    hit = SearchHit(
-                        chunk_id=document.id * 1000 + index,
-                        document_id=document.id,
-                        chunk_type=BUDGET_COMPONENT,
-                        content=chunk.text,
-                        distance=None,
-                        metadata=chunk.metadata,
-                    )
-                    scored.append((-overlap, hit.chunk_id, hit))
+        for document, index, chunk in self._chunks(collection, chunk_types):
+            overlap = len(terms & set(chunk.text.lower().split()))
+            if overlap:
+                hit = SearchHit(
+                    chunk_id=document.id * 1000 + index,
+                    document_id=document.id,
+                    chunk_type=document.chunk_type,
+                    content=chunk.text,
+                    distance=None,
+                    metadata=chunk.metadata,
+                )
+                scored.append((-overlap, hit.chunk_id, hit))
         return [hit for _, _, hit in sorted(scored, key=lambda item: item[:2])[:k]]
 
 
@@ -89,7 +111,14 @@ class _FakeTransaction:
         return next((d.id for d in self._store.documents if d.source_path == source_path), None)
 
     async def add_document_with_chunks(
-        self, *, source_path: str, document_type: str, metadata: dict, chunks: list[EmbeddedChunk]
+        self,
+        *,
+        source_path: str,
+        document_type: str,
+        metadata: dict,
+        chunks: list[EmbeddedChunk],
+        collection: Collection = Collection.BUDGETS,
+        chunk_type: str = BUDGET_COMPONENT,
     ) -> int:
         # Mirrors the unique index on source_path (independent of the find_document_id fast path).
         for document in self._store.documents:
@@ -101,6 +130,8 @@ class _FakeTransaction:
             document_type=document_type,
             metadata=metadata,
             chunks=chunks,
+            collection=collection,
+            chunk_type=chunk_type,
         )
         self.pending.append(document)
         return document.id

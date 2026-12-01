@@ -31,3 +31,25 @@ def test_generated_column_is_computed_so_the_orm_never_writes_it() -> None:
 
     assert column.computed is not None and column.computed.persisted
     assert "to_tsvector('english', content)" in str(column.computed.sqltext)
+
+
+def _compile(stmt) -> str:
+    return str(stmt.compile(dialect=postgresql.dialect()))
+
+
+def test_collection_selects_the_table() -> None:
+    from app.embedding_pipeline.schemas import Collection
+
+    for collection, table in (
+        (Collection.TRANSCRIPTS, "transcript_chunks"),
+        (Collection.TECHNICAL_DOCS, "technical_doc_chunks"),
+    ):
+        sql = _compile(_lexical_statement("cart", 3, collection))
+        assert f"FROM {table}" in sql and f"{table}.content_tsv @@" in sql
+        assert "FROM chunks" not in sql
+
+
+def test_chunk_type_filter_is_optional() -> None:
+    assert "chunk_type IN" not in _sql()
+    sql = _compile(_lexical_statement("cart", 3, chunk_types=["budget_task"]))
+    assert "chunks.chunk_type IN" in sql
