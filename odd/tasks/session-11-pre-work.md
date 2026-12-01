@@ -37,7 +37,7 @@ the CI scripts (Node 24 on PATH).
 ## Tasks
 
 - [x] P1 Structured RAG estimate: schemas (estimate, lines, insufficient context), context assembler with chunk ids, versioned RAG prompt. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_building_blocks.py (15 tests). Commit: see git log.
-- [ ] P2 RAG estimation service + endpoint (retrieve → assemble → structured generation), DI, error mapping, tests with fakes. Route: delegated writer.
+- [x] P2 RAG estimation service + endpoint (retrieve → assemble → structured generation), DI, error mapping, tests with fakes. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_estimation.py (10 tests). Commit: see git log.
 - [ ] E1 Line-level sources: `SourceReference`, `EstimateLineItem.grounded/sources` + integrity validator; prompt forces per-line attribution with verbatim `evidence`. Route: delegated writer.
 - [ ] E2 `verify_citations(estimate, retrieved_chunk_ids) -> CitationReport` (grounded / dangling / insufficient), structlog with `request_id`, surfaced in the response; demo script that injects a dangling citation. Route: delegated writer.
 - [ ] E3 Golden set: `ground_truth` per session 10 query (q1–q5), derived from the relevant budgets' recorded hours. Route: delegated writer.
@@ -53,7 +53,8 @@ the CI scripts (Node 24 on PATH).
 ## Progress
 
 - Branch created from `session-10/live`.
+- P1, P2 done (writer).
 
 ## Next step
 
-P1.
+E1.

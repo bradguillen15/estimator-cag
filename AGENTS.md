@@ -57,6 +57,13 @@ neighbours beyond `TASK_HOURS_DISTANCE_THRESHOLD=0.45` dropped, the rest combine
 and deterministically by `scripts/s10/build_task_corpus.py` (`data/task_corpus.json`; `--ingest` is billed and never runs in
 tests). `BudgetComponent.module` is optional and, when set, shows up in the chunk text and metadata.
 
+`POST /api/v1/estimate/rag` (session 11, `routers/rag_estimations.py` + `services/rag/`) is the RAG generator, separate from the CAG
+`/estimate`: input guardrails (`get_safe_rag_request`) → `RagEstimationService` → retrieval (config C: vector + rerank, cut at
+`RAG_RETRIEVAL_K`) → `context_assembler` (each chunk in a `<source chunk_id document_id budget_id>` element; the ids given to the
+model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
+Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
+`total_hours` is recomputed from the line items. Retrieval failure → `RetrievalError` (502), LLM failure → 502.
+
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
 count and `turns`: the typed message, attachment names and estimate of each turn, oldest first, capped by the
@@ -132,6 +139,7 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
+    ├── rag/                    # RAG estimate (session 11): context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
