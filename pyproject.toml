@@ -40,6 +40,7 @@ dev = [
     "fpdf2>=2.8.9",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
+    "ragas>=0.4.4",
 ]
 
 [tool.pytest.ini_options]

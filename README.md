@@ -395,6 +395,18 @@ uv run python -m app.embedding_pipeline.verify_reranker   # downloads and checks
 uv run python -m evals.retrieval.run --repeats 10         # needs Postgres (migrated + ingested) and OPENAI_API_KEY
 ```
 
+## RAG generation evaluation (RAGAS)
+
+`evals/generation/` scores the RAG estimate generator (`POST /api/v1/estimate/rag`) on queries q1-q5 of the same golden set
+(each has a `ground_truth` derived from the recorded budget hours) with faithfulness, answer relevancy, context precision
+and context recall. Method and (pending) results: [evals/generation/REPORT.md](evals/generation/REPORT.md).
+
+```bash
+uv run python -m evals.generation.ragas_run   # BILLED; needs Postgres with the corpus, OPENAI_API_KEY and the LLM_MODELS keys
+```
+
+`scripts/s11/demo_dangling_citation.py` shows the citation check offline (no LLM, no DB).
+
 ## Project structure
 
 ```

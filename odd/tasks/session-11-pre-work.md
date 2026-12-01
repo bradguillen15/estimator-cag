@@ -41,7 +41,7 @@ the CI scripts (Node 24 on PATH).
 - [x] E1 Line-level sources: `SourceReference`, `EstimateLineItem.grounded/sources` + integrity validator; prompt forces per-line attribution with verbatim `evidence`. Route: delegated writer. Evidence: `uv run pytest` green (730 tests); new prompt folder `app/prompts/rag/v2/` (v1 intact), default `RAG_PROMPT_VERSION` now v2. Decision: ungrounded line => `hours` null + `sources` empty (strict-schema friendly, no invented numbers); a sufficient estimate needs >= 1 grounded line. Commit: see git log (`feat(s11): add line-level citations to the RAG estimate`).
 - [x] E2 `verify_citations(estimate, retrieved_chunk_ids) -> CitationReport` (grounded / dangling / insufficient), structlog with `request_id`, surfaced in the response; demo script that injects a dangling citation. Route: delegated writer. Evidence: `uv run pytest` green (736), tests/test_rag_citations.py (6), demo `uv run python scripts/s11/demo_dangling_citation.py` flags chunk 999. `request_id` comes from the existing middleware contextvars and is repeated as an explicit log field. UI does not mirror the RAG response, so `web/` untouched. E1 commit: cbdca89. Commit: see git log.
 - [x] E3 Golden set: `ground_truth` per session 10 query (q1–q5), derived from the relevant budgets' recorded hours. Route: delegated writer. Evidence: `uv run pytest` green; `ground_truth` added in place to q1-q5 of `evals/retrieval/golden_set.json` (retrieval loader ignores extra keys; one source of truth for queries). Derivation: the text lists each relevant budget with its recorded `total_estimated_hours` and per-component `estimated_hours` from `data/budgets_sample.json`, plus the min-max range of those totals; nothing invented, a test cross-checks every figure. E2 commit: 0370c16. Commit: see git log.
-- [ ] E4 RAGAS eval script (faithfulness, answer_relevancy, context_precision, context_recall; judge chat model + `text-embedding-3-small`), per-query table + average, report with the 2–3 sentence note left for real numbers. Route: delegated writer.
+- [x] E4 RAGAS eval script (faithfulness, answer_relevancy, context_precision, context_recall; judge chat model + `text-embedding-3-small`), per-query table + average, report with the 2–3 sentence note left for real numbers. Route: delegated writer. Evidence: `uv run pytest` green (745); `uv add --dev ragas` ok (ragas 0.4.4, no conflicts), runner uses ragas.metrics.collections async API, ragas imported lazily (test asserts it); NOT run end to end (billed, needs Postgres): results stay pending in `evals/generation/REPORT.md`. E3 commit: 47eb351. Commit: see git log.
 
 ## Acceptance criteria
 
@@ -56,8 +56,9 @@ the CI scripts (Node 24 on PATH).
 - P1, P2 done (writer). `.env.example` pending (user): RAG_PROMPT_VERSION=v2 (default changed from v1 in E1), RAG_RETRIEVAL_K=8.
 - E1 done (writer, cbdca89).
 - E2 done (writer, 0370c16).
-- E3 done (writer).
+- E3 done (writer, 47eb351).
+- E4 done (writer). RAGAS run pending (user): `uv run python -m evals.generation.ragas_run`, then fill the note in evals/generation/REPORT.md.
 
 ## Next step
 
-E4.
+User runs the RAGAS eval and writes the 2-3 sentence note; add the new settings (none besides RAG_PROMPT_VERSION=v2) to `.env.example`; then PR.

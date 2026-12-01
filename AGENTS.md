@@ -40,7 +40,7 @@ libraries, **not yet wired into the run** (see §7).
 Embedding pipeline (`app/embedding_pipeline/`, course reference layout, §7 #12): `POST /embeddings/ingest` persists one
 budget as a `documents` row plus its embedded `chunks` (pgvector) in one transaction (409 on a duplicate `source_path`);
 `POST /search` embeds the query and returns the k nearest chunks by cosine distance, served by an HNSW index on the `halfvec` cast of the embedding (migration 0003; the search statement must repeat that cast or the index is silently ignored).
-Session 10 adds `mode` (`vector` | `hybrid`: vector + full-text on the generated `content_tsv` column, migration 0004, fused with RRF in `fusion.py`) and `rerank` (cross-encoder in `reranker.py`, recall `RERANK_RECALL_K` then keep `RERANK_TOP_N`) to `/search`; both default to settings. `sentence_transformers` is imported lazily, inside the reranker only. Measured with `uv run python -m evals.retrieval.run` (billed embeddings; report: `evals/retrieval/REPORT.md`).
+Session 10 adds `mode` (`vector` | `hybrid`: vector + full-text on the generated `content_tsv` column, migration 0004, fused with RRF in `fusion.py`) and `rerank` (cross-encoder in `reranker.py`, recall `RERANK_RECALL_K` then keep `RERANK_TOP_N`) to `/search`; both default to settings. `sentence_transformers` is imported lazily, inside the reranker only. Measured with `uv run python -m evals.retrieval.run` (billed embeddings; report: `evals/retrieval/REPORT.md`). Generation quality (RAGAS, billed): `uv run python -m evals.generation.ragas_run` (`evals/generation/REPORT.md`).
 
 `POST /search/advanced` (session 10 live, `advanced_pipeline.py` + `advanced_search_router.py`) runs the multi-index pipeline:
 collection router (explicit → rules → LLM classifier → all) → query transform (expansion fused with RRF, decomposition with
@@ -161,6 +161,7 @@ scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tool
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes
 
 evals/                   # Dev tool: golden_dataset.json, dataset.py, metrics.py, run.py (`pnpm evals`). May import app.*; app/ never imports evals
+evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), ragas_run.py (billed RAGAS run), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
 evals/stress/            # CAG stress-test harness (scenarios, metrics, run.py, REPORT.md); billed LLM calls, never part of pytest/CI
 
 web/src/                 # React UI — talks to the API over HTTP only, never imports Python
