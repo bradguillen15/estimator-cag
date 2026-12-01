@@ -149,3 +149,39 @@ def test_empty_corpus_returns_no_results_in_every_configuration() -> None:
         for rerank in (False, True):
             response = asyncio.run(retriever.search(query="x", k=3, mode=mode, rerank=rerank))
             assert response.results == []
+
+
+def test_fake_store_isolates_collections_and_filters_chunk_types() -> None:
+    from app.embedding_pipeline.schemas import Collection, EmbeddedChunk
+    from tests.fakes_vector_store import FakeChunkStore
+
+    store = FakeChunkStore()
+
+    def chunk(text: str) -> EmbeddedChunk:
+        return EmbeddedChunk(chunk_id="c", text=text, token_count=1, metadata={}, embedding=[1.0, 0.0])
+
+    async def run():
+        async with store.transaction() as tx:
+            await tx.add_document_with_chunks(
+                source_path="b", document_type="budget", metadata={}, chunks=[chunk("gold payments")]
+            )
+            await tx.add_document_with_chunks(
+                source_path="t",
+                document_type="transcript",
+                metadata={},
+                chunks=[chunk("gold meeting")],
+                collection=Collection.TRANSCRIPTS,
+                chunk_type="transcript_segment",
+            )
+        return (
+            await store.search([1.0, 0.0], 5),
+            await store.search([1.0, 0.0], 5, collection=Collection.TRANSCRIPTS),
+            await store.search_lexical("gold", 5, collection=Collection.TRANSCRIPTS, chunk_types=["other"]),
+            await store.search_lexical("gold", 5, collection=Collection.TRANSCRIPTS, chunk_types=["transcript_segment"]),
+        )
+
+    budgets, transcripts, filtered_out, filtered_in = asyncio.run(run())
+    assert [hit.content for hit in budgets] == ["gold payments"]
+    assert [hit.content for hit in transcripts] == ["gold meeting"]
+    assert filtered_out == []
+    assert [hit.chunk_type for hit in filtered_in] == ["transcript_segment"]

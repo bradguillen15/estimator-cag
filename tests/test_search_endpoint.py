@@ -61,6 +61,7 @@ def test_search_returns_k_hits_ranked_by_distance() -> None:
         "distance",
         "rrf_score",
         "rerank_score",
+        "document_date",
         "metadata",
     }
     assert body["mode"] == "vector" and body["rerank"] is False

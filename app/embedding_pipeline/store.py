@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from app.embedding_pipeline.schemas import EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
 
 # The structural chunker emits one chunk per budget component.
 BUDGET_COMPONENT = "budget_component"
@@ -35,8 +35,10 @@ class ChunkStoreTransaction(Protocol):
         document_type: str,
         metadata: dict,
         chunks: list[EmbeddedChunk],
+        collection: Collection = Collection.BUDGETS,
+        chunk_type: str = BUDGET_COMPONENT,
     ) -> int:
-        """Insert the document and its chunks. Raises :class:`DuplicateDocumentError` when ``source_path`` is
+        """Insert the document (always in ``documents``) and its chunks into ``collection``. Raises :class:`DuplicateDocumentError` when ``source_path`` is
         already taken (the unique index decides, so concurrent ingests cannot both win)."""
         ...
 
@@ -44,14 +46,30 @@ class ChunkStoreTransaction(Protocol):
 class ChunkStore(Protocol):
     def transaction(self) -> AbstractAsyncContextManager[ChunkStoreTransaction]: ...
 
-    async def search(self, query_vector: list[float], k: int) -> list[SearchHit]:
-        """The ``k`` chunks nearest to ``query_vector`` by cosine distance, closest first."""
+    async def search(
+        self,
+        query_vector: list[float],
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
+        """The ``k`` chunks of ``collection`` nearest to ``query_vector`` by cosine distance, closest first.
+
+        ``chunk_types`` (optional) keeps only chunks whose ``chunk_type`` is in the list."""
         ...
 
-    async def search_lexical(self, query_text: str, k: int) -> list[SearchHit]:
+    async def search_lexical(
+        self,
+        query_text: str,
+        k: int,
+        *,
+        collection: Collection = Collection.BUDGETS,
+        chunk_types: list[str] | None = None,
+    ) -> list[SearchHit]:
         """The ``k`` chunks best matching ``query_text`` by full-text search, best first.
 
         Terms are OR-ed (a long description would match nothing with AND). ``distance`` is ``None`` on these hits:
-        a lexical match has no cosine distance. A query without searchable terms returns an empty list.
+        a lexical match has no cosine distance. ``collection`` / ``chunk_types`` behave as in :meth:`search`. A query without searchable terms returns an empty list.
         """
         ...

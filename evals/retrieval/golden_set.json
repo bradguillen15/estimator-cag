@@ -37,5 +37,34 @@
       "BUD-2024-003",
       "BUD-2024-006"
     ]
+  },
+  {
+    "id": "q6",
+    "query": "What did the client say about the Stripe Connect checkout, and how much did marketplace vendor payouts cost?",
+    "relevant_source_ids": [
+      "TR-2024-002",
+      "BUD-2024-006",
+      "DOC-PAYMENTS-API"
+    ],
+    "note": "Cross-collection (transcript + budget + technical doc), from the session 10 reference. A budgets-only index misses the transcript."
+  },
+  {
+    "id": "q7",
+    "query": "How do we integrate predictive maintenance with SAP using IDoc/BAPI, and what was discussed about it?",
+    "relevant_source_ids": [
+      "DOC-SAP-INTEGRATION",
+      "TR-2022-004",
+      "BUD-2024-013"
+    ],
+    "note": "Cross-collection with lexical identifiers (SAP, IDoc, BAPI) that embeddings dilute; hybrid search should lift the exact-match doc and transcript."
+  },
+  {
+    "id": "q8",
+    "query": "Reference for OAuth 2.0 authorization-code flow with PKCE and PSD2 strong customer authentication.",
+    "relevant_source_ids": [
+      "DOC-AUTH-RUNBOOK",
+      "TR-2024-001"
+    ],
+    "note": "Documentation-shaped query: should route to technical_docs (and the auth meeting). Budget components mention auth but do not answer a reference question."
   }
 ]

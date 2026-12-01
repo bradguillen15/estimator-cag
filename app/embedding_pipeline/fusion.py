@@ -8,6 +8,10 @@ uses only the POSITION of each document in each list, which is comparable by con
 
 from __future__ import annotations
 
+from collections.abc import Callable, Hashable
+from itertools import zip_longest
+from typing import Any
+
 
 def reciprocal_rank_fusion(rankings: list[list[int]], *, k: int) -> list[tuple[int, float]]:
     """Fuse ``rankings`` (best first, ids) into ``[(id, rrf_score), ...]``, best first.
@@ -38,3 +42,28 @@ def reciprocal_rank_fusion(rankings: list[list[int]], *, k: int) -> list[tuple[i
             first_seen.setdefault(doc_id, len(first_seen))
 
     return sorted(scores.items(), key=lambda item: (-item[1], first_seen[item[0]]))
+
+
+def round_robin_merge[T](ranked_lists: list[list[T]], *, key: Callable[[T], Hashable] = lambda item: item) -> list[T]:
+    """Interleave several ranked lists position by position, deduplicating by ``key``.
+
+    The fusion for query DECOMPOSITION (independent sub-queries, one per topic). RRF rewards consensus, which is
+    wrong there: a topic covered by a single sub-query must still be represented. Round-robin gives every list's #1
+    a slot before any list's #2, so coverage wins over agreement. The first occurrence of an item is kept.
+
+    ``key`` is the dedup identity. Chunk database ids can collide across collections (one id sequence per table),
+    so callers pass a composite key such as ``(collection, chunk_id)``.
+    """
+    seen: set[Hashable] = set()
+    merged: list[T] = []
+    sentinel: Any = object()
+    for column in zip_longest(*ranked_lists, fillvalue=sentinel):
+        for item in column:
+            if item is sentinel:
+                continue
+            identity = key(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            merged.append(item)
+    return merged

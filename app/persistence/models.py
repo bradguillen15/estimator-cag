@@ -14,7 +14,7 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column, relationship
 from sqlalchemy.types import DateTime
 
 # Dimensionality of text-embedding-3-small. Not configuration: changing it means re-embedding the whole corpus.
@@ -82,24 +82,19 @@ class DocumentRow(Base):
     )
 
 
-class ChunkRow(Base):
-    """One embeddable fragment of a document. ``ON DELETE CASCADE``: deleting a document deletes its chunks.
+class _ChunkColumns:
+    """Columns and indexes shared by every chunk collection table (session 10 multi-index).
 
-    ``embedding`` is nullable so a chunk could be stored first and embedded later; session 8 always writes both
-    in the same transaction. Indexes: HNSW on the halfvec cast of ``embedding`` (migration 0003, expression index
-    created in SQL, not mapped here) and GIN on ``content_tsv`` (migration 0004).
+    A declarative mixin: SQLAlchemy copies these columns onto each concrete table, and the per-table index names are
+    derived from ``__tablename__`` so the collections stay structurally identical. Indexes: HNSW on the halfvec
+    cast of ``embedding`` (migrations 0003 / 0005, expression index created in SQL, not mapped here) and GIN on
+    ``content_tsv`` (migrations 0004 / 0005).
 
-    ``content_tsv`` is a database-generated column (``to_tsvector('english', content)``): ``Computed`` tells
-    SQLAlchemy never to include it in INSERT/UPDATE.
+    ``embedding`` is nullable so a chunk could be stored first and embedded later; the pipeline always writes both
+    in the same transaction. ``content_tsv`` is a database-generated column (``to_tsvector('english', content)``):
+    ``Computed`` tells SQLAlchemy never to include it in INSERT/UPDATE. ``ON DELETE CASCADE``: deleting a document
+    deletes its chunks.
     """
-
-    __tablename__ = "chunks"
-    __table_args__ = (
-        Index("ix_chunks_document_id", "document_id"),
-        Index("ix_chunks_chunk_type", "chunk_type"),
-        Index("ix_chunks_metadata_gin", "metadata", postgresql_using="gin"),
-        Index("chunks_content_tsv_idx", "content_tsv", postgresql_using="gin"),
-    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     document_id: Mapped[int] = mapped_column(
@@ -118,4 +113,36 @@ class ChunkRow(Base):
         TSVECTOR, Computed("to_tsvector('english', content)", persisted=True), nullable=True
     )
 
+    @declared_attr.directive
+    def __table_args__(cls) -> tuple:  # noqa: N805
+        name = cls.__tablename__
+        return (
+            Index(f"ix_{name}_document_id", "document_id"),
+            Index(f"ix_{name}_chunk_type", "chunk_type"),
+            Index(f"ix_{name}_metadata_gin", "metadata", postgresql_using="gin"),
+            Index(f"{name}_content_tsv_idx", "content_tsv", postgresql_using="gin"),
+        )
+
+
+class ChunkRow(_ChunkColumns, Base):
+    """Budget collection (session 8 ``chunks`` table, name kept on purpose: no rename migration)."""
+
+    __tablename__ = "chunks"
+
     document: Mapped[DocumentRow] = relationship(back_populates="chunks")
+
+
+class TranscriptChunkRow(_ChunkColumns, Base):
+    """Client meeting transcripts (session 10). Metadata carries ``speakers`` / ``meeting_date``.
+
+    Like technical docs, it points at ``documents`` through the DB-level ``ON DELETE CASCADE`` only (no ORM
+    relationship), which keeps ``documents`` from disambiguating several back-references.
+    """
+
+    __tablename__ = "transcript_chunks"
+
+
+class TechnicalDocChunkRow(_ChunkColumns, Base):
+    """Internal technical documentation (session 10). Metadata carries a ``version``."""
+
+    __tablename__ = "technical_doc_chunks"

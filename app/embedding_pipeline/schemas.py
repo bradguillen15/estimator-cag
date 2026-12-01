@@ -7,6 +7,8 @@ the HTTP responses carry identifiers and metrics, never vectors (session 8).
 
 from __future__ import annotations
 
+from datetime import date
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -14,7 +16,27 @@ from pydantic import BaseModel, Field
 # Closed universe of client sectors present in the sample dataset. Kept as a
 # Literal so a typo or an unexpected sector fails validation loudly instead of
 # silently leaking into the metadata.
-Sector = Literal["finance", "ecommerce", "healthcare", "industrial"]
+class Collection(StrEnum):
+    """Chunk collections (session 10 multi-index): one table, metadata schema and vector index each.
+
+    Lives here so the retrieval layer and the persistence layer share it without importing each other.
+    """
+
+    BUDGETS = "budgets"
+    TRANSCRIPTS = "transcripts"
+    TECHNICAL_DOCS = "technical_docs"
+
+
+Sector = Literal[
+    "finance",
+    "ecommerce",
+    "healthcare",
+    "industrial",
+    "logistics",
+    "education",
+    "media",
+    "government",
+]
 Complexity = Literal["low", "medium", "high"]
 
 
@@ -32,6 +54,9 @@ class BudgetComponent(BaseModel):
     component_id: str = Field(description="Stable id within the budget, e.g. 'AUTH-001'.")
     name: str = Field(description="Short human-readable component name.")
     description: str = Field(description="Detailed description of the work.")
+    module: str | None = Field(
+        default=None, description="Functional module the task belongs to (task-level corpus only)."
+    )
     tech_stack: list[str] = Field(
         default_factory=list, description="Technologies involved in this component."
     )
@@ -125,6 +150,9 @@ class SearchHit(BaseModel):
     )
     rrf_score: float | None = Field(default=None, description="Reciprocal Rank Fusion score (hybrid mode only).")
     rerank_score: float | None = Field(default=None, description="Cross-encoder score (when reranked).")
+    document_date: date | None = Field(
+        default=None, description="Date of the source document; read by temporal decay (undated = no penalty)."
+    )
     metadata: dict
 
 
@@ -140,3 +168,128 @@ class SearchResponse(BaseModel):
     retrieval_ms: int = Field(ge=0, description="Database retrieval time (vector, plus lexical and fusion in hybrid).")
     rerank_ms: int = Field(ge=0, description="Cross-encoder rescoring time (0 when not reranked).")
     results: list[SearchHit]
+
+
+class CollectionHit(SearchHit):
+    """A :class:`SearchHit` of the advanced pipeline: it also says which collection it came from (chunk ids are only
+    unique within one) and carries the final score after rerank (sigmoid) and temporal decay."""
+
+    collection: Collection
+    score: float | None = Field(default=None, description="Final ranking score (rerank sigmoid x decay, else positional).")
+
+
+class AdvancedSearchRequest(BaseModel):
+    """Payload for ``POST /search/advanced``. A ``None`` toggle means "use the setting"."""
+
+    query: str = Field(min_length=1, max_length=2000, description="Free-text query.")
+    k: int = Field(default=5, ge=1, le=50, description="Number of results to return.")
+    collections: list[Collection] | None = Field(
+        default=None, description="Search exactly these collections (routing level 'explicit', no router)."
+    )
+    mode: Literal["vector", "hybrid"] | None = None
+    rerank: bool | None = None
+    routing_enabled: bool | None = None
+    query_transform_enabled: bool | None = None
+    temporal_decay_enabled: bool | None = None
+    # Hard filters are accepted and reported but NOT applied yet: the chunk store has no metadata filtering.
+    technologies: list[str] | None = None
+    sectors: list[str] | None = None
+    min_date: date | None = None
+    doc_version: str | None = None
+
+
+class RoutingInfo(BaseModel):
+    level: str
+    targets: list[Collection]
+    reason: str
+
+
+class SubQueryInfo(BaseModel):
+    topic: str
+    query: str
+
+
+class StagesInfo(BaseModel):
+    """The effective stage configuration of one request."""
+
+    mode: Literal["vector", "hybrid"]
+    rerank: bool
+    routing: bool
+    query_transform: bool
+    temporal_decay: bool
+
+
+class AdvancedSearchResponse(BaseModel):
+    """Results plus how they were obtained (routing, technique, sub-queries, per-stage cardinalities)."""
+
+    query: str
+    k: int
+    stages: StagesInfo
+    routing: RoutingInfo
+    technique: str
+    subqueries: list[SubQueryInfo]
+    cardinality: dict[str, int] = Field(
+        description="Hits per stage: one entry per searched collection (after per-collection fusion), then "
+        "'pool' (cross-collection merge), 'reranked' (when reranking) and 'results'."
+    )
+    ignored_filters: list[str] = Field(
+        description="Hard filters present in the request that were not applied (unsupported by the store)."
+    )
+    search_time_ms: int = Field(ge=0)
+    results: list[CollectionHit]
+
+
+class TaskNeighbor(BaseModel):
+    """One historical task that matched the query task, for transparency."""
+
+    source_id: int = Field(description="Database id of the matched historical_task chunk.")
+    budget_id: str | None = Field(default=None, description="Traceable parent corpus id.")
+    estimated_hours: int = Field(ge=0, description="Hours recorded for this historical task.")
+    distance: float = Field(description="Cosine distance to the query task (lower = closer).")
+
+
+class TaskHoursEstimate(BaseModel):
+    """Hours derived for one task from the historical task corpus.
+
+    ``has_match=False`` (no neighbour under the distance threshold) leaves ``estimated_hours``, ``reliability`` and
+    ``dispersion`` null: the caller flags the row and a human supplies the number.
+    """
+
+    module: str = Field(description="Module the task belongs to (echoed back).")
+    task: str = Field(description="Task name (echoed back).")
+    estimated_hours: int | None = Field(default=None, ge=0, description="Weighted-consensus hours, or null.")
+    reliability: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="0..1 confidence in the hours (closeness x neighbour agreement)."
+    )
+    has_match: bool = Field(description="Whether any neighbour crossed the distance threshold.")
+    dispersion: float | None = Field(
+        default=None, ge=0.0, description="Spread of neighbour hours (coefficient of variation); higher = less agreement."
+    )
+    neighbors: list[TaskNeighbor] = Field(default_factory=list, description="Neighbours behind the consensus.")
+
+
+class TaskHoursTaskInput(BaseModel):
+    """One task to estimate (name + optional description)."""
+
+    name: str = Field(min_length=1)
+    description: str | None = None
+
+
+class TaskHoursModuleInput(BaseModel):
+    """One module with its tasks."""
+
+    name: str = Field(min_length=1)
+    tasks: list[TaskHoursTaskInput] = Field(default_factory=list)
+
+
+class TaskHoursRequest(BaseModel):
+    """Payload for ``POST /estimate/tasks/hours``."""
+
+    modules: list[TaskHoursModuleInput] = Field(min_length=1)
+
+
+class TaskHoursResult(BaseModel):
+    """Per-task hours estimates, in the order the tasks were submitted."""
+
+    tasks: list[TaskHoursEstimate] = Field(default_factory=list)
+

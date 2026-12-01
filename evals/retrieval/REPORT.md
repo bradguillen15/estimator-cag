@@ -56,3 +56,34 @@ autocomplete. Two caveats keep this honest. First, five queries over 17 budgets 
 produce the whole gain, so this is a direction, not a proof. Second, the answer should be revisited when the corpus
 grows. At that point the recall stage matters again (hybrid helps with exact terms such as PSD2, HL7/FHIR or MQTT),
 and `RERANK_RECALL_K` can drop to 20 to roughly halve the reranking cost.
+
+---
+
+# Session 10 live: configurations E-H
+
+**Results pending: not run yet.** The runner was extended but the billed evaluation has not been executed, so there
+are no E-H numbers here and none must be inferred from the table above.
+
+Configurations are data (`NamedConfig` wrapping a `StageConfig` in `evals/retrieval/run.py`); A-D are unchanged
+(budgets collection only), now run through the advanced pipeline with every other stage off.
+
+| Config | Stages | Scope |
+|---|---|---|
+| E | Hybrid + rerank + temporal decay | budgets |
+| F | Hybrid + rerank + multi-index routing (rules, then LLM classifier) | router decides |
+| G | Hybrid + rerank + query transform (expansion / decomposition) | budgets |
+| H | Everything: routing + transform + temporal decay, hybrid + rerank | router decides |
+
+Changes to the method: the golden set gains q6-q8, cross-collection queries labelled with `relevant_source_ids`
+(budget, transcript and doc ids; the original five keep `relevant_budget_ids`); precision is computed per source
+document, and the maximum achievable value is reported only for budget-only queries; latency is now end-to-end, so it
+includes the embedding and the router / transform LLM calls that F-H add.
+
+Reproduce (billed embeddings and LLM calls; needs Postgres and the reranker weights):
+
+```bash
+docker compose up -d --wait estimator-postgres && uv run alembic upgrade head   # includes 0005
+uv run python scripts/query_examples.py                                         # budgets (API up)
+uv run python scripts/s10/build_multi_index_corpus.py                           # transcripts + technical docs
+uv run python -m evals.retrieval.run --repeats 3                                # writes RESULTS.md
+```

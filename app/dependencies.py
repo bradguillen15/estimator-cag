@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
+from app.embedding_pipeline.advanced_pipeline import AdvancedRetriever, StageConfig
 from app.embedding_pipeline.chunker import JSONStructuralChunker
 from app.embedding_pipeline.embedder import OpenAIEmbedder
 from app.embedding_pipeline.ingest_service import EmbeddingIngestService
 from app.embedding_pipeline.reranker import CrossEncoderReranker
 from app.embedding_pipeline.retriever import SemanticRetriever
+from app.embedding_pipeline.task_hours import TaskHoursEstimator
 from app.exceptions import UnknownPromptVersionError
 from app.persistence.database import (
     build_async_engine,
@@ -106,6 +108,42 @@ def get_semantic_retriever() -> SemanticRetriever | None:
         rerank_top_n=settings.rerank_top_n,
         rrf_k=settings.rrf_k,
     )
+
+@lru_cache
+def get_advanced_retriever() -> AdvancedRetriever | None:
+    """Advanced multi-index pipeline (session 10 live); ``None`` without an OpenAI key (the router maps it to a 500).
+
+    Without a usable LLM chain the router and the query transform are simply skipped (rules / direct query).
+    """
+    embedder = get_openai_embedder()
+    if embedder is None:
+        return None
+    try:
+        provider = get_llm_provider(settings)
+    except ValueError:
+        logger.warning("advanced_search_llm_disabled", reason="config_error")
+        provider = None
+    return AdvancedRetriever(
+        embedder=embedder,
+        store=get_chunk_store(),
+        defaults=StageConfig.from_settings(settings),
+        provider=provider,
+        reranker=get_reranker(),
+    )
+
+
+def get_task_hours_estimator() -> TaskHoursEstimator | None:
+    """Task-level hours estimator; ``None`` without an OpenAI key (the router maps it to a 500)."""
+    embedder = get_openai_embedder()
+    if embedder is None:
+        return None
+    return TaskHoursEstimator(
+        embedder=embedder,
+        store=get_chunk_store(),
+        top_k=settings.task_hours_top_k,
+        distance_threshold=settings.task_hours_distance_threshold,
+    )
+
 
 def _get_semantic_cache() -> SemanticCache:
     if not settings.semantic_cache_enabled:

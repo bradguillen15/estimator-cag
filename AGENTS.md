@@ -42,6 +42,21 @@ budget as a `documents` row plus its embedded `chunks` (pgvector) in one transac
 `POST /search` embeds the query and returns the k nearest chunks by cosine distance, served by an HNSW index on the `halfvec` cast of the embedding (migration 0003; the search statement must repeat that cast or the index is silently ignored).
 Session 10 adds `mode` (`vector` | `hybrid`: vector + full-text on the generated `content_tsv` column, migration 0004, fused with RRF in `fusion.py`) and `rerank` (cross-encoder in `reranker.py`, recall `RERANK_RECALL_K` then keep `RERANK_TOP_N`) to `/search`; both default to settings. `sentence_transformers` is imported lazily, inside the reranker only. Measured with `uv run python -m evals.retrieval.run` (billed embeddings; report: `evals/retrieval/REPORT.md`).
 
+`POST /search/advanced` (session 10 live, `advanced_pipeline.py` + `advanced_search_router.py`) runs the multi-index pipeline:
+collection router (explicit → rules → LLM classifier → all) → query transform (expansion fused with RRF, decomposition with
+round-robin) → per-collection × per-sub-query recall (`retriever.recall_one`) → round-robin across collections (key
+`(collection, chunk_id)`) → cross-encoder rerank (logits through a sigmoid) → temporal decay (`document_date` read from the
+chunk metadata via the collections registry) → top-k. Every stage is a `StageConfig` toggle (default from settings,
+overridable per request) and the response reports routing, technique, sub-queries and per-stage cardinalities. Hard filters
+are accepted but not applied yet (the store cannot filter on metadata); they are echoed in `ignored_filters`.
+
+`POST /estimate/tasks/hours` (session 10 live, `task_hours.py` + `task_hours_router.py`, no `/api/v1`, no auth) fills in the
+hours of a module → task breakdown: per task, a vector k-NN over the `historical_task` chunks (`TASK_HOURS_TOP_K=5`),
+neighbours beyond `TASK_HOURS_DISTANCE_THRESHOLD=0.45` dropped, the rest combined by an inverse-distance weighted consensus
+(`_consensus`) with a reliability score; no neighbour left means `has_match=false` and no hours. The corpus is generated offline
+and deterministically by `scripts/s10/build_task_corpus.py` (`data/task_corpus.json`; `--ingest` is billed and never runs in
+tests). `BudgetComponent.module` is optional and, when set, shows up in the chunk text and metadata.
+
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
 count and `turns`: the typed message, attachment names and estimate of each turn, oldest first, capped by the
@@ -121,11 +136,12 @@ app/
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
 
-app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN) · router (POST /embeddings/ingest) · search_router (POST /search); see §7 #12
+app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
+scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes
