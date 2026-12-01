@@ -7,6 +7,7 @@ the HTTP responses carry identifiers and metrics, never vectors (session 8).
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -125,6 +126,9 @@ class SearchHit(BaseModel):
     )
     rrf_score: float | None = Field(default=None, description="Reciprocal Rank Fusion score (hybrid mode only).")
     rerank_score: float | None = Field(default=None, description="Cross-encoder score (when reranked).")
+    document_date: date | None = Field(
+        default=None, description="Date of the source document; read by temporal decay (undated = no penalty)."
+    )
     metadata: dict
 
 

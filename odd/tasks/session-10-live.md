@@ -1,0 +1,61 @@
+# Session 10 live: advanced retrieval port
+
+Branch: `session-10/live` (stacked on `session-10/pre-work`, PR #15). PR base: `session-10/pre-work`.
+
+## Objective
+
+Port the reference live session 10 (`../ai-engineering`, `origin/session_10` → `origin/session_10_live`, under
+`estimator/`) into our layout: round-robin fusion, temporal decay, query transformation, multi-index collections with a
+rule/LLM router, the advanced retrieval pipeline and endpoint, the extended retrieval eval and task-level hours.
+
+## Why
+
+Keep one stacked PR per course session (10 pre → 10 live → 11 pre → 11 live) so each is reviewable on its own, and
+have the retrieval stack session 11 builds on.
+
+## Scope and constraints
+
+- Retrieval code lands in `app/embedding_pipeline/` (course reference layout, AGENTS §7 #12); persistence in
+  `app/persistence/`; LLM SDK calls only in `app/services/llm/`; settings in `app/config.py` + `.env.example`.
+- Skipped (no host in our app, they depend on the reference session 9 RAG estimator): `estimate_stages` (`/structure`,
+  `include_hours`), `rag/estimator.py`, `prompt_builder.py`, `runtime_config.py` + config API, auth key and rate limiter
+  on the advanced router, UI toggles.
+- Multi-index decision: keep the existing `chunks` table as the budget collection (no rename to `budget_chunks`) and add
+  `transcript_chunks` + `technical_doc_chunks` in migration `0005`. Same behaviour as the reference, without touching the
+  HNSW `halfvec` index and the `0004` generated column. Reference `0004_session10_multi_index` collides with our `0004`.
+- Tests never touch Postgres, Redis or real LLM/embedding APIs (fakes, patched `litellm`).
+- About 400 authored lines per task is a planning heuristic only; generated data (`task_corpus.json`) is excluded.
+
+## TDD
+
+Mode: off (no project/session configuration enables it). Ordinary functional checks per task.
+Runner: `pnpm test:api` (`scripts/ci/api.sh`, `uv run pytest`). Pre-commit runs the same scripts (needs Node 24 on PATH).
+
+## Tasks
+
+- [x] T1 Round-robin fusion + temporal decay (pure) — `fusion.py`, `temporal.py`, optional `document_date` on `SearchHit`; tests ported. Route: delegated writer. Commit: <hash filled in next commit>. Evidence: `pnpm test:api` green (pre-commit), 13 new tests pass; `sigmoid` helper lives in `temporal.py`.
+- [ ] T2 Query-transform heuristics, schemas and new settings — `query_transform.py`, `config.py`, `.env.example`. Route: delegated writer.
+- [ ] T3 Structured-output LLM method in `app/services/llm/` (JSON schema via LiteLLM) and LLM transform path. Route: delegated writer.
+- [ ] T4 Multi-index persistence — migration `0005`, models, repository, `ChunkStore` collection/filter params, fakes and tests. Route: delegated writer.
+- [ ] T5 Collections registry + router (explicit → rules → LLM classifier → all). Route: delegated writer.
+- [ ] T6 Multi-index corpus — `transcripts_sample.json`, `technical_docs_sample.json`, ingest script. Route: delegated writer.
+- [ ] T7 Advanced pipeline + endpoint (route → transform → per-collection hybrid → fuse → rerank → decay). Route: delegated writer.
+- [ ] T8 Retrieval eval extension (configs E–H, golden Q6–Q8, `relevant_source_ids`, REPORT). Route: delegated writer.
+- [ ] T9 Task-level hours — task corpus generator + data, `chunk_type` filter, `task_hours.py`, router, schemas. Route: delegated writer.
+
+Delegation trigger evidence: understanding needed 4+ files (mapping delegated); each task touches 2+ non-trivial files.
+
+## Acceptance criteria
+
+- Each task: its tests pass and `pnpm test:api` is green; one Conventional Commit per task.
+- `uv run alembic upgrade head` applies `0005` on a live Postgres (manual check, not CI).
+- README/AGENTS updated for new endpoints, settings and modules.
+
+## Progress
+
+- Branch created from `session-10/pre-work`. Mapping done (reference diff vs our layout).
+- T1 done.
+
+## Next step
+
+T2.
