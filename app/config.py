@@ -64,6 +64,17 @@ class Settings(BaseSettings):
     rerank_top_n: int = Field(default=5, ge=1, le=50)
     rrf_k: int = Field(default=60, ge=1)
     reranker_model: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+    # Advanced retrieval (session 10 live). The router picks the collections to search and the query transform
+    # expands/decomposes the query; both call a small model ("<provider>/<model>") and degrade on failure.
+    # Temporal decay down-weights old finalists after reranking (half-life in days).
+    retrieval_routing_enabled: bool = True
+    query_transform_enabled: bool = True
+    temporal_decay_enabled: bool = False
+    router_model: str = "openai/gpt-4o-mini"
+    query_transform_model: str = "openai/gpt-4o-mini"
+    temporal_decay_half_life_days: float = 900
+    query_max_subqueries: int = Field(default=4, ge=1, le=4)
+    router_max_targets: int = Field(default=3, ge=1)
     app_env: str
     log_level: str
 

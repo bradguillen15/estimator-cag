@@ -33,8 +33,8 @@ Runner: `pnpm test:api` (`scripts/ci/api.sh`, `uv run pytest`). Pre-commit runs 
 
 ## Tasks
 
-- [x] T1 Round-robin fusion + temporal decay (pure) — `fusion.py`, `temporal.py`, optional `document_date` on `SearchHit`; tests ported. Route: delegated writer. Commit: <hash filled in next commit>. Evidence: `pnpm test:api` green (pre-commit), 13 new tests pass; `sigmoid` helper lives in `temporal.py`.
-- [ ] T2 Query-transform heuristics, schemas and new settings — `query_transform.py`, `config.py`, `.env.example`. Route: delegated writer.
+- [x] T1 Round-robin fusion + temporal decay (pure) — `fusion.py`, `temporal.py`, optional `document_date` on `SearchHit`; tests ported. Route: delegated writer. Commit: b46534c. Evidence: `pnpm test:api` green (pre-commit), 13 new tests pass; `sigmoid` helper lives in `temporal.py`.
+- [x] T2 Query-transform heuristics, schemas and new settings — `query_transform.py`, `config.py`, `.env.example`. Route: delegated writer. Commit: <hash in next commit>. Evidence: `pnpm test:api` green (pre-commit), 5 new tests. `.env.example` NOT updated: write blocked by a permission deny rule; the 8 new vars must be added by the user (see Progress).
 - [ ] T3 Structured-output LLM method in `app/services/llm/` (JSON schema via LiteLLM) and LLM transform path. Route: delegated writer.
 - [ ] T4 Multi-index persistence — migration `0005`, models, repository, `ChunkStore` collection/filter params, fakes and tests. Route: delegated writer.
 - [ ] T5 Collections registry + router (explicit → rules → LLM classifier → all). Route: delegated writer.
@@ -54,8 +54,9 @@ Delegation trigger evidence: understanding needed 4+ files (mapping delegated); 
 ## Progress
 
 - Branch created from `session-10/pre-work`. Mapping done (reference diff vs our layout).
-- T1 done.
+- T1 done (b46534c).
+- T2 done; `.env.example` pending manual add of: RETRIEVAL_ROUTING_ENABLED=true, QUERY_TRANSFORM_ENABLED=true, TEMPORAL_DECAY_ENABLED=false, TEMPORAL_DECAY_HALF_LIFE_DAYS=900, ROUTER_MODEL=openai/gpt-4o-mini, QUERY_TRANSFORM_MODEL=openai/gpt-4o-mini, QUERY_MAX_SUBQUERIES=4, ROUTER_MAX_TARGETS=3.
 
 ## Next step
 
-T2.
+T3.
