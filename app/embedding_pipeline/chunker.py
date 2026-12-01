@@ -52,6 +52,7 @@ class JSONStructuralChunker:
                 "year": budget.year,
                 "complexity": component.complexity,
                 "estimated_hours": component.estimated_hours,
+                **({"module": component.module} if component.module else {}),
             },
             # disallowed_special=(): a field containing e.g. '<|endoftext|>' is counted as plain text, not rejected.
             token_count=len(_encoding().encode(text, disallowed_special=())),
@@ -60,11 +61,13 @@ class JSONStructuralChunker:
     @staticmethod
     def _render_text(budget: Budget, component: BudgetComponent) -> str:
         """Parent context header + component detail. This is what gets embedded."""
+        module_line = f"Module: {component.module}\n" if component.module else ""
         return (
             f"[Project: {budget.project_summary}]\n"
             f"[Client sector: {budget.client_metadata.sector} | "
             f"Year: {budget.year} | Main tech: {budget.main_technology}]\n"
             f"\n"
+            f"{module_line}"
             f"Component: {component.name}\n"
             f"Description: {component.description}\n"
             f"Tech stack: {', '.join(component.tech_stack)}\n"

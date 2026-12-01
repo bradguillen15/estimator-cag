@@ -13,6 +13,7 @@ from app.dependencies import get_catalog
 from app.embedding_pipeline.advanced_search_router import router as advanced_search_router
 from app.embedding_pipeline.router import router as embeddings_router
 from app.embedding_pipeline.search_router import router as search_router
+from app.embedding_pipeline.task_hours_router import router as task_hours_router
 from app.exceptions import (
     AttachmentError,
     InputRejectedError,
@@ -85,6 +86,7 @@ app.include_router(ingestion.router)
 app.include_router(embeddings_router)
 app.include_router(search_router)
 app.include_router(advanced_search_router)
+app.include_router(task_hours_router)
 
 
 # Domain error → HTTP status. Messages are client-safe; provider details stay in the logs.

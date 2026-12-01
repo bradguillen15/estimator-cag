@@ -41,7 +41,7 @@ Runner: `pnpm test:api` (`scripts/ci/api.sh`, `uv run pytest`). Pre-commit runs 
 - [x] T6 Multi-index corpus — `transcripts_sample.json`, `technical_docs_sample.json`, ingest script. Route: delegated writer. Commit: fb59bd9. Evidence: `uv run pytest` all green; 3 new tests (`test_multi_index_corpus.py`: json -> chunks, ingest through `FakeChunkStore` with fake embedder, idempotent re-run). Samples copied verbatim (English, 5 transcripts TR-*, 4 docs DOC-*). Script `scripts/s10/build_multi_index_corpus.py` NOT run (billed embeddings, needs Postgres).
 - [x] T7 Advanced pipeline + endpoint (route → transform → per-collection hybrid → fuse → rerank → decay). Route: delegated writer. Commit: 0da5c67. Evidence: `uv run pytest` all green; 18 new tests (`test_advanced_pipeline.py`: fusion helpers, stage wiring with fakes, `POST /search/advanced`). `retriever.recall_one` + `CollectionHits` extracted (SemanticRetriever behaviour unchanged); `advanced_pipeline.py` (`StageConfig`, `advanced_retrieve`, `AdvancedRetriever`), `advanced_search_router.py`, `get_advanced_retriever` in `dependencies.py`. Hard filters accepted but NOT applied (store cannot filter on metadata), reported in `ignored_filters`.
 - [x] T8 Retrieval eval extension (configs E–H, golden Q6–Q8, `relevant_source_ids`, REPORT). Route: delegated writer. Commit: see git log. Evidence: `uv run pytest` all green; `evals/retrieval/run.py` now `NamedConfig`/`StageConfig` A–H through `AdvancedRetriever`, end-to-end latency, `relevant_ids`/`source_id_of` helpers; golden q6–q8 added (existing 5 intact); REPORT.md has an E–H section marked results pending. Eval NOT run (billed, needs Postgres).
-- [ ] T9 Task-level hours — task corpus generator + data, `chunk_type` filter, `task_hours.py`, router, schemas. Route: delegated writer.
+- [x] T9 Task-level hours — task corpus generator + data, `chunk_type` filter, `task_hours.py`, router, schemas. Route: delegated writer. Commit: see git log. Evidence: `uv run pytest` all green; `scripts/s10/build_task_corpus.py` (offline, seeded; 60 projects / 1543 tasks, deterministic re-run byte-identical), `task_hours.py` (`_consensus`, `TaskHoursEstimator`, vector k-NN `chunk_types=['historical_task']`, threshold drops neighbours), `POST /estimate/tasks/hours`, `get_task_hours_estimator`, settings `task_hours_top_k`/`task_hours_distance_threshold`. Added optional `BudgetComponent.module` (chunk text + metadata) and widened `Sector` to 8 values (generated corpus needs them). Ingest NOT run (billed, Postgres). `.env.example` pending: TASK_HOURS_TOP_K=5, TASK_HOURS_DISTANCE_THRESHOLD=0.45.
 
 Delegation trigger evidence: understanding needed 4+ files (mapping delegated); each task touches 2+ non-trivial files.
 
@@ -58,8 +58,9 @@ Delegation trigger evidence: understanding needed 4+ files (mapping delegated); 
 - T3 done (d5c52c0).
 - T4 done (35299c0).
 - T5 done (805f551). T6 done (fb59bd9). T7 done (see git log).
+- T8 done, T9 done (see git log).
 - T2 done (f04c7ff); `.env.example` edited by the user (agent access to `.env.*` is denied by user settings), committed with user permission in b600ad9: RETRIEVAL_ROUTING_ENABLED=true, QUERY_TRANSFORM_ENABLED=true, TEMPORAL_DECAY_ENABLED=false, TEMPORAL_DECAY_HALF_LIFE_DAYS=900, ROUTER_MODEL=openai/gpt-4o-mini, QUERY_TRANSFORM_MODEL=openai/gpt-4o-mini, QUERY_MAX_SUBQUERIES=4, ROUTER_MAX_TARGETS=3.
 
 ## Next step
 
-T8.
+manual checks (alembic 0005 on live Postgres, billed eval run) and PR.

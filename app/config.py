@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     temporal_decay_half_life_days: float = 900
     query_max_subqueries: int = Field(default=4, ge=1, le=4)
     router_max_targets: int = Field(default=3, ge=1)
+    # Task-level hours (session 10 live): k-NN over the historical_task chunks; neighbours farther than the cosine
+    # distance threshold are dropped, and a task left with none gets no hours.
+    task_hours_top_k: int = Field(default=5, ge=1, le=50)
+    task_hours_distance_threshold: float = Field(default=0.45, gt=0.0, le=2.0)
     app_env: str
     log_level: str
 

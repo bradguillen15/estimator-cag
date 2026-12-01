@@ -27,7 +27,16 @@ class Collection(StrEnum):
     TECHNICAL_DOCS = "technical_docs"
 
 
-Sector = Literal["finance", "ecommerce", "healthcare", "industrial"]
+Sector = Literal[
+    "finance",
+    "ecommerce",
+    "healthcare",
+    "industrial",
+    "logistics",
+    "education",
+    "media",
+    "government",
+]
 Complexity = Literal["low", "medium", "high"]
 
 
@@ -45,6 +54,9 @@ class BudgetComponent(BaseModel):
     component_id: str = Field(description="Stable id within the budget, e.g. 'AUTH-001'.")
     name: str = Field(description="Short human-readable component name.")
     description: str = Field(description="Detailed description of the work.")
+    module: str | None = Field(
+        default=None, description="Functional module the task belongs to (task-level corpus only)."
+    )
     tech_stack: list[str] = Field(
         default_factory=list, description="Technologies involved in this component."
     )
@@ -225,3 +237,59 @@ class AdvancedSearchResponse(BaseModel):
     )
     search_time_ms: int = Field(ge=0)
     results: list[CollectionHit]
+
+
+class TaskNeighbor(BaseModel):
+    """One historical task that matched the query task, for transparency."""
+
+    source_id: int = Field(description="Database id of the matched historical_task chunk.")
+    budget_id: str | None = Field(default=None, description="Traceable parent corpus id.")
+    estimated_hours: int = Field(ge=0, description="Hours recorded for this historical task.")
+    distance: float = Field(description="Cosine distance to the query task (lower = closer).")
+
+
+class TaskHoursEstimate(BaseModel):
+    """Hours derived for one task from the historical task corpus.
+
+    ``has_match=False`` (no neighbour under the distance threshold) leaves ``estimated_hours``, ``reliability`` and
+    ``dispersion`` null: the caller flags the row and a human supplies the number.
+    """
+
+    module: str = Field(description="Module the task belongs to (echoed back).")
+    task: str = Field(description="Task name (echoed back).")
+    estimated_hours: int | None = Field(default=None, ge=0, description="Weighted-consensus hours, or null.")
+    reliability: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="0..1 confidence in the hours (closeness x neighbour agreement)."
+    )
+    has_match: bool = Field(description="Whether any neighbour crossed the distance threshold.")
+    dispersion: float | None = Field(
+        default=None, ge=0.0, description="Spread of neighbour hours (coefficient of variation); higher = less agreement."
+    )
+    neighbors: list[TaskNeighbor] = Field(default_factory=list, description="Neighbours behind the consensus.")
+
+
+class TaskHoursTaskInput(BaseModel):
+    """One task to estimate (name + optional description)."""
+
+    name: str = Field(min_length=1)
+    description: str | None = None
+
+
+class TaskHoursModuleInput(BaseModel):
+    """One module with its tasks."""
+
+    name: str = Field(min_length=1)
+    tasks: list[TaskHoursTaskInput] = Field(default_factory=list)
+
+
+class TaskHoursRequest(BaseModel):
+    """Payload for ``POST /estimate/tasks/hours``."""
+
+    modules: list[TaskHoursModuleInput] = Field(min_length=1)
+
+
+class TaskHoursResult(BaseModel):
+    """Per-task hours estimates, in the order the tasks were submitted."""
+
+    tasks: list[TaskHoursEstimate] = Field(default_factory=list)
+
