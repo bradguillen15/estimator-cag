@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     task_hours_distance_threshold: float = Field(default=0.45, gt=0.0, le=2.0)
     # RAG estimate (session 11): prompt folder under app/prompts/rag/ and chunks put in the model's context
     # (retrieval is vector + cross-encoder rerank, so this is also the rerank cut).
-    rag_prompt_version: str = "v1"
+    rag_prompt_version: str = "v2"
     rag_retrieval_k: int = Field(default=8, ge=1, le=20)
     app_env: str
     log_level: str

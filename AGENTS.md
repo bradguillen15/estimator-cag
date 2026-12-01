@@ -62,7 +62,9 @@ tests). `BudgetComponent.module` is optional and, when set, shows up in the chun
 `RAG_RETRIEVAL_K`) → `context_assembler` (each chunk in a `<source chunk_id document_id budget_id>` element; the ids given to the
 model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
-`total_hours` is recomputed from the line items. Retrieval failure → `RetrievalError` (502), LLM failure → 502.
+Prompt v2 (default) forces line-level citations: each line item carries `grounded` and `sources` (`chunk_id`, `document_id`,
+verbatim `evidence`); a component without support is `grounded=false`, hours null, no sources (never invented hours), enforced
+by the line validator. `total_hours` is recomputed from the grounded lines. Retrieval failure → `RetrievalError` (502), LLM failure → 502.
 
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn

@@ -290,7 +290,7 @@ def render_critic_prompt(
 
 
 # Default version of the RAG estimate prompt (app/prompts/rag/<version>/); the effective one is ``RAG_PROMPT_VERSION``.
-RAG_PROMPT_VERSION = "v1"
+RAG_PROMPT_VERSION = "v2"
 
 _RAG_TAG_RE = re.compile(r"<(/?)\s*(project_description|sources)\b", re.IGNORECASE)
 

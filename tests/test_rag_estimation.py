@@ -43,8 +43,11 @@ def _answer(**overrides: object) -> RagEstimate:
     data: dict = {
         "summary": "s",
         "line_items": [
-            {"component": "Booking", "hours": 30, "rationale": "chunk 1"},
-            {"component": "Email", "hours": 10, "rationale": "chunk 2"},
+            {"component": "Booking", "hours": 30, "rationale": "chunk 1", "grounded": True,
+             "sources": [{"chunk_id": 7, "document_id": 3, "evidence": "component 7 ~40h"}]},
+            {"component": "Email", "hours": 10, "rationale": "chunk 2", "grounded": True,
+             "sources": [{"chunk_id": 9, "document_id": 4, "evidence": "component 9 ~40h"}]},
+            {"component": "Chat", "hours": None, "rationale": "no analog", "grounded": False, "sources": []},
         ],
         "total_hours": 99,  # wrong on purpose: the service recomputes it
         "confidence": "medium",
@@ -81,7 +84,7 @@ def test_estimate_retrieves_assembles_and_generates() -> None:
     assert result.retrieved_chunk_ids == [7, 9]
     assert [(c.chunk_id, c.document_id) for c in result.context] == [(7, 3), (9, 4)]
     assert result.estimate.total_hours == 40  # recomputed from the lines, not the model's 99
-    assert result.prompt_version == "v1"
+    assert result.prompt_version == "v2"
 
 
 def test_explicit_k_wins() -> None:

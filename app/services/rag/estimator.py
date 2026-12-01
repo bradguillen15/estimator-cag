@@ -14,7 +14,7 @@ import structlog
 
 from app.embedding_pipeline.schemas import SearchResponse
 from app.exceptions import RetrievalError
-from app.prompts.loader import render_rag_prompt
+from app.prompts.loader import RAG_PROMPT_VERSION, render_rag_prompt
 from app.schemas.rag_estimation import RagEstimate, RagEstimateResponse
 from app.services.llm.base import StructuredLLMProvider
 from app.services.rag.context_assembler import assemble_context
@@ -48,7 +48,7 @@ class RagEstimationService:
         retriever: _Retriever,
         provider: StructuredLLMProvider,
         default_k: int = 8,
-        prompt_version: str = "v1",
+        prompt_version: str = RAG_PROMPT_VERSION,
     ) -> None:
         self._retriever = retriever
         self._provider = provider
@@ -86,10 +86,10 @@ class RagEstimationService:
 
 
 def _with_computed_total(estimate: RagEstimate) -> RagEstimate:
-    """The total is derived, not trusted: the model's arithmetic is replaced by the sum of its lines (and logged)."""
+    """The total is derived, not trusted: the model's arithmetic is replaced by the sum of its grounded lines (ungrounded lines carry no hours)."""
     if estimate.insufficient_context:
         return estimate
-    computed = round(sum(line.hours for line in estimate.line_items), 2)
+    computed = round(sum(line.hours or 0.0 for line in estimate.line_items), 2)
     if estimate.total_hours is not None and abs(estimate.total_hours - computed) > 0.01:
         log.warning("rag_total_corrected", model_total=estimate.total_hours, computed=computed)
     return estimate.model_copy(update={"total_hours": computed})

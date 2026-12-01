@@ -6,7 +6,8 @@ no defaults (every field is required; "nothing" is an explicit ``null`` or an em
 
 Insufficient-context policy: when the retrieved sources cannot support an estimate the model sets
 ``insufficient_context=true`` with a reason, leaves ``line_items`` empty and ``total_hours`` null. Numbers are never
-invented to fill the gap.
+invented to fill the gap. The same policy applies per line: a component the sources do not support is kept with
+``grounded=false``, null hours and no sources (session 11 line-level citations).
 """
 
 from __future__ import annotations
@@ -18,19 +19,55 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 Confidence = Literal["high", "medium", "low", "insufficient"]
 
 
+class SourceReference(BaseModel):
+    """A citation: the chunk a line item was derived from and the verbatim quote that supports it."""
+
+    chunk_id: int = Field(description="chunk_id of the <source> element the evidence comes from.")
+    document_id: int = Field(description="document_id of that same <source> element.")
+    evidence: str = Field(description="Verbatim quote copied from the chunk that supports the hours.")
+
+    @field_validator("evidence")
+    @classmethod
+    def _evidence_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("evidence must not be blank")
+        return value
+
+
 class RagEstimateLine(BaseModel):
-    """One estimated component."""
+    """One estimated component with its citations.
+
+    Integrity (checked by the validator below, so the schema stays strict-friendly):
+    ``grounded=true`` needs hours and at least one source; ``grounded=false`` means the sources do not support the
+    component, so ``hours`` is null and ``sources`` is empty. Hours are never invented for an ungrounded line.
+    """
 
     component: str = Field(description="Short name of the component or task.")
-    hours: float = Field(description="Estimated hours for this component, derived from the sources.")
-    rationale: str = Field(description="How the hours were derived from the sources.")
+    hours: float | None = Field(description="Hours derived from the sources; null when grounded is false.")
+    rationale: str = Field(description="How the hours were derived from the sources (or why none could be).")
+    grounded: bool = Field(description="True when at least one retrieved chunk supports this line.")
+    sources: list[SourceReference] = Field(description="Citations backing the line; empty when grounded is false.")
 
     @field_validator("hours")
     @classmethod
-    def _non_negative(cls, value: float) -> float:
-        if value < 0:
+    def _non_negative(cls, value: float | None) -> float | None:
+        if value is not None and value < 0:
             raise ValueError("hours must be >= 0")
         return value
+
+    @model_validator(mode="after")
+    def _grounding_is_coherent(self) -> RagEstimateLine:
+        if self.grounded:
+            if not self.sources:
+                raise ValueError("a grounded line must cite at least one source")
+            if self.hours is None:
+                raise ValueError("a grounded line needs hours")
+        else:
+            if self.sources:
+                raise ValueError("an ungrounded line must not cite sources")
+            if self.hours is not None:
+                raise ValueError("an ungrounded line must not carry hours (never invent numbers)")
+        return self
 
 
 class RagEstimate(BaseModel):
@@ -38,7 +75,7 @@ class RagEstimate(BaseModel):
 
     summary: str = Field(description="Two or three sentences summarising the estimate.")
     line_items: list[RagEstimateLine] = Field(description="Estimated components; empty when context is insufficient.")
-    total_hours: float | None = Field(description="Sum of the line item hours; null when context is insufficient.")
+    total_hours: float | None = Field(description="Sum of the grounded line hours; null when context is insufficient.")
     confidence: Confidence = Field(description="How well the sources match the project.")
     assumptions: list[str] = Field(description="Assumptions and scope without a historical analog; may be empty.")
     insufficient_context: bool = Field(description="True when the sources cannot support an estimate.")
@@ -58,6 +95,8 @@ class RagEstimate(BaseModel):
                 raise ValueError("confidence 'insufficient' requires insufficient_context")
             if not self.line_items or self.total_hours is None:
                 raise ValueError("a sufficient estimate needs line items and a total")
+            if not any(line.grounded for line in self.line_items):
+                raise ValueError("a sufficient estimate needs at least one grounded line; otherwise declare insufficient context")
         return self
 
 

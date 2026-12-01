@@ -36,9 +36,9 @@ the CI scripts (Node 24 on PATH).
 
 ## Tasks
 
-- [x] P1 Structured RAG estimate: schemas (estimate, lines, insufficient context), context assembler with chunk ids, versioned RAG prompt. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_building_blocks.py (15 tests). Commit: see git log.
-- [x] P2 RAG estimation service + endpoint (retrieve → assemble → structured generation), DI, error mapping, tests with fakes. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_estimation.py (10 tests). Commit: see git log.
-- [ ] E1 Line-level sources: `SourceReference`, `EstimateLineItem.grounded/sources` + integrity validator; prompt forces per-line attribution with verbatim `evidence`. Route: delegated writer.
+- [x] P1 Structured RAG estimate: schemas (estimate, lines, insufficient context), context assembler with chunk ids, versioned RAG prompt. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_building_blocks.py (15 tests). Commit: 403b545.
+- [x] P2 RAG estimation service + endpoint (retrieve → assemble → structured generation), DI, error mapping, tests with fakes. Route: delegated writer. Evidence: `uv run pytest` green, tests/test_rag_estimation.py (10 tests). Commit: 2855a97.
+- [x] E1 Line-level sources: `SourceReference`, `EstimateLineItem.grounded/sources` + integrity validator; prompt forces per-line attribution with verbatim `evidence`. Route: delegated writer. Evidence: `uv run pytest` green (730 tests); new prompt folder `app/prompts/rag/v2/` (v1 intact), default `RAG_PROMPT_VERSION` now v2. Decision: ungrounded line => `hours` null + `sources` empty (strict-schema friendly, no invented numbers); a sufficient estimate needs >= 1 grounded line. Commit: see git log (`feat(s11): add line-level citations to the RAG estimate`).
 - [ ] E2 `verify_citations(estimate, retrieved_chunk_ids) -> CitationReport` (grounded / dangling / insufficient), structlog with `request_id`, surfaced in the response; demo script that injects a dangling citation. Route: delegated writer.
 - [ ] E3 Golden set: `ground_truth` per session 10 query (q1–q5), derived from the relevant budgets' recorded hours. Route: delegated writer.
 - [ ] E4 RAGAS eval script (faithfulness, answer_relevancy, context_precision, context_recall; judge chat model + `text-embedding-3-small`), per-query table + average, report with the 2–3 sentence note left for real numbers. Route: delegated writer.
@@ -53,8 +53,9 @@ the CI scripts (Node 24 on PATH).
 ## Progress
 
 - Branch created from `session-10/live`.
-- P1, P2 done (writer).
+- P1, P2 done (writer). `.env.example` pending (user): RAG_PROMPT_VERSION=v2 (default changed from v1 in E1), RAG_RETRIEVAL_K=8.
+- E1 done (writer).
 
 ## Next step
 
-E1.
+E2.
