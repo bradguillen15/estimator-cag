@@ -156,3 +156,72 @@ class SearchResponse(BaseModel):
     retrieval_ms: int = Field(ge=0, description="Database retrieval time (vector, plus lexical and fusion in hybrid).")
     rerank_ms: int = Field(ge=0, description="Cross-encoder rescoring time (0 when not reranked).")
     results: list[SearchHit]
+
+
+class CollectionHit(SearchHit):
+    """A :class:`SearchHit` of the advanced pipeline: it also says which collection it came from (chunk ids are only
+    unique within one) and carries the final score after rerank (sigmoid) and temporal decay."""
+
+    collection: Collection
+    score: float | None = Field(default=None, description="Final ranking score (rerank sigmoid x decay, else positional).")
+
+
+class AdvancedSearchRequest(BaseModel):
+    """Payload for ``POST /search/advanced``. A ``None`` toggle means "use the setting"."""
+
+    query: str = Field(min_length=1, max_length=2000, description="Free-text query.")
+    k: int = Field(default=5, ge=1, le=50, description="Number of results to return.")
+    collections: list[Collection] | None = Field(
+        default=None, description="Search exactly these collections (routing level 'explicit', no router)."
+    )
+    mode: Literal["vector", "hybrid"] | None = None
+    rerank: bool | None = None
+    routing_enabled: bool | None = None
+    query_transform_enabled: bool | None = None
+    temporal_decay_enabled: bool | None = None
+    # Hard filters are accepted and reported but NOT applied yet: the chunk store has no metadata filtering.
+    technologies: list[str] | None = None
+    sectors: list[str] | None = None
+    min_date: date | None = None
+    doc_version: str | None = None
+
+
+class RoutingInfo(BaseModel):
+    level: str
+    targets: list[Collection]
+    reason: str
+
+
+class SubQueryInfo(BaseModel):
+    topic: str
+    query: str
+
+
+class StagesInfo(BaseModel):
+    """The effective stage configuration of one request."""
+
+    mode: Literal["vector", "hybrid"]
+    rerank: bool
+    routing: bool
+    query_transform: bool
+    temporal_decay: bool
+
+
+class AdvancedSearchResponse(BaseModel):
+    """Results plus how they were obtained (routing, technique, sub-queries, per-stage cardinalities)."""
+
+    query: str
+    k: int
+    stages: StagesInfo
+    routing: RoutingInfo
+    technique: str
+    subqueries: list[SubQueryInfo]
+    cardinality: dict[str, int] = Field(
+        description="Hits per stage: one entry per searched collection (after per-collection fusion), then "
+        "'pool' (cross-collection merge), 'reranked' (when reranking) and 'results'."
+    )
+    ignored_filters: list[str] = Field(
+        description="Hard filters present in the request that were not applied (unsupported by the store)."
+    )
+    search_time_ms: int = Field(ge=0)
+    results: list[CollectionHit]
