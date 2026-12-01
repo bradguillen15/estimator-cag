@@ -6,7 +6,11 @@ or an empty string). SDK types never leave the provider's own module.
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypeVar
+
+from pydantic import BaseModel
+
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 
 @dataclass
@@ -64,6 +68,25 @@ class ChatLLMProvider(LLMProvider, Protocol):
     """
 
     def complete_messages(self, messages: list[dict[str, str]], metrics: GenerationMetrics | None = None) -> str: ...
+
+
+class StructuredLLMProvider(Protocol):
+    """Single-shot completion that returns a validated Pydantic instance (JSON-schema structured output).
+
+    Separate from ``LLMProvider`` (ISP): only callers that need typed output (query transform, router, structured
+    generation) depend on it. ``model`` ("<provider>/<model>") pins one model and skips the fallback chain; ``None``
+    uses the provider's configured chain. Raises ``LLMProviderError`` on any failure, including output that does not
+    validate against ``schema``.
+    """
+
+    def complete_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: type[SchemaT],
+        model: str | None = None,
+        metrics: GenerationMetrics | None = None,
+    ) -> SchemaT: ...
 
 
 class EstimationLLMProvider(StreamingLLMProvider, ChatLLMProvider, Protocol):

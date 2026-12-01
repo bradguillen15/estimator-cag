@@ -9,13 +9,21 @@ Two DISTINCT techniques; the question that tells them apart is "one thing said m
 
 Which one (if any) to apply is a cheap heuristic on the query's length and structure. The LLM call goes through an
 injected structured-output provider (see ``app/services/llm``); this module never imports an SDK.
+
+A failure of the LLM call (or ``enabled=False``) degrades to the original query, so retrieval never depends on the
+transformer succeeding.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+import structlog
 from pydantic import BaseModel, Field
+
+from app.services.llm.base import StructuredLLMProvider
+
+logger = structlog.get_logger()
 
 # Technique labels (they also select the fusion strategy downstream).
 DIRECT = "direct"
@@ -90,3 +98,36 @@ def choose_technique(query_text: str) -> str:
 def direct_plan(query_text: str) -> QueryPlan:
     """The pass-through plan: the original query, untouched."""
     return QueryPlan(DIRECT, [SubQuery(topic="original", query=query_text)])
+
+
+def transform_query(
+    query_text: str,
+    provider: StructuredLLMProvider,
+    *,
+    enabled: bool = True,
+    model: str | None = None,
+    max_subqueries: int = MAX_SUBQUERIES,
+) -> QueryPlan:
+    """Return the sub-queries to run for ``query_text`` and the technique used (sync; callers may thread it).
+
+    ``DIRECT`` queries never reach the model. Any failure degrades to a single direct query.
+    """
+    technique = choose_technique(query_text) if enabled else DIRECT
+    if technique == DIRECT:
+        logger.info("query_transform_decided", technique=DIRECT, subqueries=1)
+        return direct_plan(query_text)
+
+    system_prompt = EXPAND_SYSTEM_PROMPT if technique == EXPAND else DECOMPOSE_SYSTEM_PROMPT
+    try:
+        result = provider.complete_structured(system_prompt, query_text, QueryTransformation, model=model)
+        subqueries = result.subqueries[: max(1, max_subqueries)]
+    except Exception as exc:  # noqa: BLE001 - degrade to the original query, never fail retrieval.
+        logger.warning(
+            "query_transform_failed", technique=technique, error_type=type(exc).__name__, error=str(exc)[:200]
+        )
+        return direct_plan(query_text)
+
+    logger.info(
+        "query_transform_decided", technique=technique, subqueries=len(subqueries), topics=[sq.topic for sq in subqueries]
+    )
+    return QueryPlan(technique, subqueries)

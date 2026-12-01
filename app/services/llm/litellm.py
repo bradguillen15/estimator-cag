@@ -12,10 +12,11 @@ from typing import Any
 
 import litellm
 import structlog
+from pydantic import ValidationError
 
 from app.exceptions import LLMProviderError
 from app.logging_config import estimate_cost_usd
-from app.services.llm.base import GenerationMetrics
+from app.services.llm.base import GenerationMetrics, SchemaT
 
 logger = structlog.get_logger()
 
@@ -170,6 +171,68 @@ class LiteLLMProvider:
                 fallback_used=attempt > 0,
             )
             return content
+
+        return self._fail(call_logger, last_error, started_at)
+
+    def complete_structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: type[SchemaT],
+        model: str | None = None,
+        metrics: GenerationMetrics | None = None,
+    ) -> SchemaT:
+        """Structured output: ``schema`` goes to LiteLLM as ``response_format`` and the reply is validated with it.
+
+        ``model`` pins a single model (no fallback); ``None`` walks the configured chain. A reply that is empty,
+        not JSON or does not validate counts as a failed attempt, like a transport error.
+        """
+        models = [model] if model else self._models
+        call_logger = logger.bind(model=models[0], provider=self.name, stream=False, schema=schema.__name__)
+        call_logger.info("llm_call_started")
+        started_at = perf_counter()
+        last_error: Exception | None = None
+
+        for attempt, candidate in enumerate(models):
+            try:
+                completion = self._call(candidate, _messages(system_prompt, user_prompt), response_format=schema)
+                content = completion.choices[0].message.content
+                if not content:
+                    raise LLMProviderError("El proveedor LLM devolvió una respuesta vacía.")
+                parsed = schema.model_validate_json(content)
+            except ValidationError as exc:
+                last_error = LLMProviderError("El proveedor LLM devolvió una respuesta con formato inválido.")
+                last_error.__cause__ = exc
+                call_logger.warning("llm_model_failed", failed_model=candidate, error_type="ValidationError")
+                continue
+            except Exception as exc:
+                last_error = exc
+                call_logger.warning("llm_model_failed", failed_model=candidate, error_type=type(exc).__name__)
+                continue
+
+            usage = completion.usage
+            tokens_in = usage.prompt_tokens if usage else None
+            tokens_out = usage.completion_tokens if usage else None
+            cached = _cached_tokens(usage)
+            latency_ms = round((perf_counter() - started_at) * 1000, 1)
+            cost = _cost_usd(candidate, tokens_in, tokens_out, cached)
+            if metrics is not None:
+                metrics.model = candidate
+                metrics.input_tokens = tokens_in
+                metrics.output_tokens = tokens_out
+                metrics.cached_tokens = cached
+                metrics.cost_usd = cost
+                metrics.latency_seconds = latency_ms / 1000
+            call_logger.info(
+                "llm_call_completed",
+                served_model=candidate,
+                latency_ms=latency_ms,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=cost,
+                fallback_used=attempt > 0,
+            )
+            return parsed
 
         return self._fail(call_logger, last_error, started_at)
 
