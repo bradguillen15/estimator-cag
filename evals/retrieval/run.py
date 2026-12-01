@@ -1,18 +1,24 @@
-"""CLI: measure retrieval quality (precision@5) and latency for the four search configurations.
+"""CLI: measure retrieval quality (precision@5) and latency for the named stage configurations A-H.
 
     uv run python -m evals.retrieval.run [--repeats 5] [--top 5]
 
-Configurations: A vector, B hybrid (vector + full-text, RRF), C vector + rerank, D hybrid + rerank.
+Configurations are DATA (``NamedConfig`` wrapping a ``StageConfig``): A vector, B hybrid (vector + full-text, RRF),
+C vector + rerank, D hybrid + rerank (the pre-work baselines, budgets only), then E temporal decay, F multi-index
+routing, G query transform and H the full pipeline (session 10 live). Add a row by appending a ``NamedConfig``.
 
-WARNING: needs OPENAI_API_KEY (one billed embedding per golden query, embedded ONCE and reused by every
-configuration), a live Postgres with the corpus ingested and migration 0004 applied, and the cross-encoder weights
-(downloaded on first use). Never part of pytest/CI. The Markdown report is written to evals/retrieval/RESULTS.md
-(overwritten on each run).
+WARNING: needs OPENAI_API_KEY (billed: one embedding per sub-query plus the router / transform LLM calls of
+configurations F-H, on every measured run), a live Postgres with ALL three collections ingested and migration 0005
+applied, and the cross-encoder weights (downloaded on first use). Never part of pytest/CI. The Markdown report is
+written to evals/retrieval/RESULTS.md (overwritten on each run).
 
-Labels: ``golden_set.json`` lists the budgets that are relevant to each query. Chunk-level precision@5 is the
-fraction of the top-5 chunks that belong to a relevant budget; the maximum achievable value per query depends on how
-many chunks the relevant budgets own (``min(5, relevant chunks) / 5``). Budget-level precision@5 is the share of the
-distinct budgets in the top 5 that are relevant.
+Labels: ``golden_set.json`` lists the relevant source documents of each query (``relevant_source_ids``: budget,
+transcript or doc ids; ``relevant_budget_ids`` is still honoured for the budget-only queries). Chunk-level
+precision@5 is the fraction of the top-5 chunks whose source document is relevant; the maximum achievable value per
+budget-only query depends on how many chunks the relevant budgets own (``min(5, relevant chunks) / 5``). Document-level
+precision@5 is the share of the distinct source documents in the top 5 that are relevant. Latency is END-TO-END
+(embedding + routing / transform LLM calls + retrieval + rerank), because that overhead is the cost F-H are weighed by.
+A permissive distance threshold is not needed: the advanced pipeline has no relevance floor, so top-k is never
+truncated by one.
 """
 
 from __future__ import annotations
@@ -26,17 +32,63 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.embedding_pipeline.advanced_pipeline import StageConfig
+from app.embedding_pipeline.collections import spec_for
+from app.embedding_pipeline.schemas import Collection
+
 HERE = Path(__file__).parent
 GOLDEN_PATH = HERE / "golden_set.json"
 RESULTS_PATH = HERE / "RESULTS.md"
 BUDGETS_PATH = Path(__file__).resolve().parents[2] / "data" / "budgets_sample.json"
 
-# (label, mode, rerank)
-CONFIGS: list[tuple[str, str, bool]] = [
-    ("A", "vector", False),
-    ("B", "hybrid", False),
-    ("C", "vector", True),
-    ("D", "hybrid", True),
+BUDGET_ONLY = [Collection.BUDGETS]
+
+
+@dataclass(frozen=True)
+class NamedConfig:
+    """One measured configuration: a label, the stage toggles and the routing scope."""
+
+    id: str
+    label: str
+    stages: StageConfig
+    explicit: list[Collection] | None  # None = let the router decide (multi-index)
+
+
+def _stages(**overrides: Any) -> StageConfig:
+    """Eval defaults: every optional stage off, k=5, then the overrides (not read from settings: reproducible)."""
+    base: dict[str, Any] = {
+        "mode": "vector",
+        "rerank": False,
+        "routing_enabled": False,
+        "query_transform_enabled": False,
+        "temporal_decay_enabled": False,
+        "top_k": 5,
+    }
+    base.update(overrides)
+    return StageConfig(**base)
+
+
+# A-D reproduce the pre-work baselines on the budgets collection; E-H add the live-session techniques.
+CONFIGS: list[NamedConfig] = [
+    NamedConfig("A", "Vector", _stages(mode="vector"), BUDGET_ONLY),
+    NamedConfig("B", "Hybrid", _stages(mode="hybrid"), BUDGET_ONLY),
+    NamedConfig("C", "Vector+Rerank", _stages(mode="vector", rerank=True), BUDGET_ONLY),
+    NamedConfig("D", "Hybrid+Rerank", _stages(mode="hybrid", rerank=True), BUDGET_ONLY),
+    NamedConfig("E", "Hybrid+Rerank+Temporal", _stages(mode="hybrid", rerank=True, temporal_decay_enabled=True), BUDGET_ONLY),
+    NamedConfig("F", "Multi-index routing", _stages(mode="hybrid", rerank=True, routing_enabled=True), None),
+    NamedConfig("G", "Query transform", _stages(mode="hybrid", rerank=True, query_transform_enabled=True), BUDGET_ONLY),
+    NamedConfig(
+        "H",
+        "Full pipeline",
+        _stages(
+            mode="hybrid",
+            rerank=True,
+            routing_enabled=True,
+            query_transform_enabled=True,
+            temporal_decay_enabled=True,
+        ),
+        None,
+    ),
 ]
 
 
@@ -45,17 +97,15 @@ class QueryResult:
     config: str
     query_id: str
     chunk_p: float
-    budget_p: float
-    max_p: float
+    source_p: float
+    max_p: float | None  # None when the relevant sources are not all budgets (chunk counts unknown)
     latencies_ms: list[float]
-    top_budgets: list[str]
+    top_sources: list[str]
 
 
 @dataclass
 class ConfigSummary:
-    label: str
-    mode: str
-    rerank: bool
+    config: NamedConfig
     results: list[QueryResult] = field(default_factory=list)
 
     @property
@@ -67,24 +117,37 @@ def load_golden(path: Path = GOLDEN_PATH) -> list[dict[str, Any]]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def relevant_ids(query: dict[str, Any]) -> set[str]:
+    """Relevant source ids of a golden query (``relevant_budget_ids`` is the budget-only fallback)."""
+    return set(query.get("relevant_source_ids") or query.get("relevant_budget_ids") or [])
+
+
+def source_id_of(collection: Collection, metadata: dict[str, Any]) -> str:
+    """The traceable source id (budget / transcript / doc id) of a hit, read through the collections registry."""
+    return str((metadata or {}).get(spec_for(collection).source_id_key, ""))
+
+
 def chunks_per_budget(path: Path = BUDGETS_PATH) -> dict[str, int]:
     """One chunk per budget component (see the structural chunker)."""
     budgets = json.loads(path.read_text(encoding="utf-8"))
     return {budget["budget_id"]: len(budget["components"]) for budget in budgets}
 
 
-def precision_at(budget_ids: list[str], relevant: set[str], top: int) -> tuple[float, float]:
-    """(chunk-level, budget-level) precision over the first ``top`` ranked chunks."""
-    ranked = budget_ids[:top]
+def precision_at(source_ids: list[str], relevant: set[str], top: int) -> tuple[float, float]:
+    """(chunk-level, document-level) precision over the first ``top`` ranked chunks."""
+    ranked = source_ids[:top]
     if not ranked:
         return 0.0, 0.0
-    chunk_p = sum(1 for budget_id in ranked if budget_id in relevant) / len(ranked)
+    chunk_p = sum(1 for source_id in ranked if source_id in relevant) / len(ranked)
     distinct = set(ranked)
     return chunk_p, len(distinct & relevant) / len(distinct)
 
 
-def max_achievable(relevant: set[str], chunk_counts: dict[str, int], top: int) -> float:
-    return min(top, sum(chunk_counts.get(budget_id, 0) for budget_id in relevant)) / top
+def max_achievable(relevant: set[str], chunk_counts: dict[str, int], top: int) -> float | None:
+    """Best possible chunk precision; ``None`` if a relevant id has no known chunk count (not a budget)."""
+    if not relevant <= set(chunk_counts):
+        return None
+    return min(top, sum(chunk_counts[source_id] for source_id in relevant)) / top
 
 
 def percentile(samples: list[float], pct: float) -> float:
@@ -98,33 +161,36 @@ def render_report(
     lines = [
         "# Retrieval evaluation: precision@%d and latency" % top,
         "",
-        f"{len(golden)} golden queries, {repeats} repeats per query and configuration. Query embeddings are computed "
-        "once per query and excluded from the latency (latency = retrieval + rerank only).",
+        f"{len(golden)} golden queries, {repeats} repeats per query and configuration. Latency is end-to-end "
+        "(embedding + routing / transform LLM calls + retrieval + rerank).",
         f"Reranker cold load (excluded from latencies): {cold_load_ms:.0f} ms.",
         "",
-        "| Config | Search | Rerank | Mean P@%d chunk | Mean P@%d budget | Median latency ms | p95 latency ms |" % (top, top),
-        "|---|---|---|---|---|---|---|",
+        "| Config | Stages | Mean P@%d chunk | Mean P@%d source | Median latency ms | p95 latency ms |" % (top, top),
+        "|---|---|---|---|---|---|",
     ]
     for summary in summaries:
         medians = [statistics.median(r.latencies_ms) for r in summary.results]
         lines.append(
-            f"| {summary.label} | {summary.mode} | {'yes' if summary.rerank else 'no'} "
+            f"| {summary.config.id} | {summary.config.label} "
             f"| {statistics.mean(r.chunk_p for r in summary.results):.3f} "
-            f"| {statistics.mean(r.budget_p for r in summary.results):.3f} "
+            f"| {statistics.mean(r.source_p for r in summary.results):.3f} "
             f"| {statistics.median(medians):.1f} | {percentile(summary.samples, 95):.1f} |"
         )
-    max_mean = statistics.mean(r.max_p for r in summaries[0].results)
-    lines += ["", f"Mean maximum achievable chunk P@{top} over the golden set: {max_mean:.3f}.", "", "## Per query", ""]
+    maxes = [r.max_p for r in summaries[0].results if r.max_p is not None]
+    if maxes:
+        lines += ["", f"Mean maximum achievable chunk P@{top} over the budget-only queries: {statistics.mean(maxes):.3f}."]
+    lines += ["", "## Per query", ""]
     lines += [
-        f"| Query | Config | P@{top} chunk | Max P@{top} | P@{top} budget | Median ms | Top budgets |",
+        f"| Query | Config | P@{top} chunk | Max P@{top} | P@{top} source | Median ms | Top sources |",
         "|---|---|---|---|---|---|---|",
     ]
     for query in golden:
         for summary in summaries:
             r = next(x for x in summary.results if x.query_id == query["id"])
+            max_p = "n/a" if r.max_p is None else f"{r.max_p:.2f}"
             lines.append(
-                f"| {r.query_id} | {r.config} | {r.chunk_p:.2f} | {r.max_p:.2f} | {r.budget_p:.2f} "
-                f"| {statistics.median(r.latencies_ms):.1f} | {', '.join(r.top_budgets)} |"
+                f"| {r.query_id} | {r.config} | {r.chunk_p:.2f} | {max_p} | {r.source_p:.2f} "
+                f"| {statistics.median(r.latencies_ms):.1f} | {', '.join(r.top_sources)} |"
             )
     lines.append("")
     return "\n".join(lines)
@@ -132,66 +198,58 @@ def render_report(
 
 async def measure(repeats: int, top: int) -> str:
     # Imported here so --help works without settings, database or keys.
-    from app.dependencies import get_openai_embedder, get_reranker, get_semantic_retriever
+    from app.dependencies import get_advanced_retriever
 
-    retriever = get_semantic_retriever()
-    embedder = get_openai_embedder()
-    if retriever is None or embedder is None:
+    retriever = get_advanced_retriever()
+    if retriever is None:
         raise SystemExit("OPENAI_API_KEY is not configured.")
+    if retriever.reranker is None:
+        raise SystemExit("The reranker is not available.")
 
     golden = load_golden()
     chunk_counts = chunks_per_budget()
 
-    vectors = {
-        query["id"]: await asyncio.to_thread(embedder.embed_one, query["query"]) for query in golden
-    }  # one billed embedding per query, reused by every configuration
-
-    reranker = get_reranker()
     started = time.perf_counter()
-    await asyncio.to_thread(reranker.load)
+    await asyncio.to_thread(retriever.reranker.load)
     cold_load_ms = (time.perf_counter() - started) * 1000
     print(f"Reranker cold load: {cold_load_ms:.0f} ms")
 
+    async def run_once(config: NamedConfig, query_text: str) -> list[str]:
+        outcome, _ms = await retriever.search(query=query_text, stages=config.stages.with_overrides(top_k=top, rerank_top_n=top), explicit_collections=config.explicit)
+        return [source_id_of(hit.collection, hit.metadata) for hit in outcome.hits]
+
     summaries: list[ConfigSummary] = []
-    for label, mode, rerank in CONFIGS:
-        summary = ConfigSummary(label, mode, rerank)
-        # One discarded call per configuration: connection pool and first-batch effects stay out of the samples.
-        first = golden[0]
-        await retriever.search_with_vector(
-            query=first["query"], query_vector=vectors[first["id"]], k=top, mode=mode, rerank=rerank
-        )
+    for config in CONFIGS:
+        summary = ConfigSummary(config)
         for query in golden:
-            relevant = set(query["relevant_budget_ids"])
+            relevant = relevant_ids(query)
+            await run_once(config, query["query"])  # discarded warm-up
             latencies: list[float] = []
-            response = None
+            source_ids: list[str] = []
             for _ in range(repeats):
                 t0 = time.perf_counter()
-                response = await retriever.search_with_vector(
-                    query=query["query"], query_vector=vectors[query["id"]], k=top, mode=mode, rerank=rerank
-                )
+                source_ids = await run_once(config, query["query"])
                 latencies.append((time.perf_counter() - t0) * 1000)
-            assert response is not None
-            budget_ids = [hit.metadata.get("budget_id", "") for hit in response.results]
-            chunk_p, budget_p = precision_at(budget_ids, relevant, top)
+            chunk_p, source_p = precision_at(source_ids, relevant, top)
             summary.results.append(
                 QueryResult(
-                    label,
+                    config.id,
                     query["id"],
                     chunk_p,
-                    budget_p,
+                    source_p,
                     max_achievable(relevant, chunk_counts, top),
                     latencies,
-                    budget_ids[:top],
+                    source_ids[:top],
                 )
             )
         summaries.append(summary)
-        print(f"Config {label} ({mode}, rerank={rerank}) done")
+        print(f"Config {config.id} ({config.label}) done")
 
     return render_report(summaries, golden, repeats=repeats, top=top, cold_load_ms=cold_load_ms)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Precision@k and latency for search configurations A-D.")
+    parser = argparse.ArgumentParser(description="Precision@k and latency for stage configurations A-H.")
     parser.add_argument("--repeats", type=int, default=5, help="Timed repeats per query and configuration.")
     parser.add_argument("--top", type=int, default=5, help="Rank cut-off for precision (and k without rerank).")
     args = parser.parse_args(argv)
