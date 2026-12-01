@@ -116,8 +116,27 @@ class ContextChunkRef(BaseModel):
     chunk_type: str
 
 
+class DanglingCitation(BaseModel):
+    """A grounded line citing chunk ids that were never in the model's context."""
+
+    line_index: int = Field(description="Zero-based position of the line in estimate.line_items.")
+    component: str
+    chunk_ids: list[int] = Field(description="The cited chunk ids that are not in retrieved_chunk_ids.")
+
+
+class CitationReport(BaseModel):
+    """Programmatic check of every line's citations against the retrieved context (``verify_citations``)."""
+
+    total_lines: int
+    grounded: int = Field(description="Lines whose cited chunks were all retrieved.")
+    dangling: int = Field(description="Lines citing at least one chunk id that was not retrieved.")
+    insufficient: int = Field(description="Lines the model itself declared ungrounded (no sources, no hours).")
+    dangling_citations: list[DanglingCitation] = Field(description="Which lines and which chunk ids dangle.")
+
+
 class RagEstimateResponse(BaseModel):
     estimate: RagEstimate
     prompt_version: str
     retrieved_chunk_ids: list[int] = Field(description="Ids of the chunks in the model's context, best first.")
     context: list[ContextChunkRef]
+    citation_report: CitationReport

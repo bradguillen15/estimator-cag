@@ -64,7 +64,10 @@ model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEst
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
 Prompt v2 (default) forces line-level citations: each line item carries `grounded` and `sources` (`chunk_id`, `document_id`,
 verbatim `evidence`); a component without support is `grounded=false`, hours null, no sources (never invented hours), enforced
-by the line validator. `total_hours` is recomputed from the grounded lines. Retrieval failure → `RetrievalError` (502), LLM failure → 502.
+by the line validator. `total_hours` is recomputed from the grounded lines. `services/rag/citations.py::verify_citations` (pure) then classifies each
+line as grounded / dangling (cites a chunk id that was not retrieved) / insufficient; the service logs it
+(`rag_citations_verified`, warning when something dangles, with `request_id`) and the response carries `citation_report`
+(demo: `scripts/s11/demo_dangling_citation.py`, offline). Retrieval failure → `RetrievalError` (502), LLM failure → 502.
 
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
@@ -141,7 +144,7 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
-    ├── rag/                    # RAG estimate (session 11): context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured)
+    ├── rag/                    # RAG estimate (session 11): context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
@@ -152,6 +155,7 @@ alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
+scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes

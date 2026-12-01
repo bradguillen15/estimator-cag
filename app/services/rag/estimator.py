@@ -17,6 +17,7 @@ from app.exceptions import RetrievalError
 from app.prompts.loader import RAG_PROMPT_VERSION, render_rag_prompt
 from app.schemas.rag_estimation import RagEstimate, RagEstimateResponse
 from app.services.llm.base import StructuredLLMProvider
+from app.services.rag.citations import verify_citations
 from app.services.rag.context_assembler import assemble_context
 
 log = structlog.get_logger()
@@ -71,6 +72,20 @@ class RagEstimationService:
             system, user = render_rag_prompt(description, context.block, self._prompt_version)
             estimate = await asyncio.to_thread(self._provider.complete_structured, system, user, RagEstimate)
             estimate = _with_computed_total(estimate)
+        report = verify_citations(estimate, context.chunk_ids)
+        # The request id is bound by the request middleware; it is repeated as an explicit field so the event is
+        # self-contained when the context vars are not configured (scripts, tests).
+        request_id = structlog.contextvars.get_contextvars().get("request_id")
+        emit = log.warning if report.dangling else log.info
+        emit(
+            "rag_citations_verified",
+            request_id=request_id,
+            lines=report.total_lines,
+            grounded=report.grounded,
+            dangling=report.dangling,
+            insufficient=report.insufficient,
+            dangling_citations=[d.model_dump() for d in report.dangling_citations],
+        )
         log.info(
             "rag_estimate_done",
             chunks=len(context.chunk_ids),
@@ -82,6 +97,7 @@ class RagEstimationService:
             prompt_version=self._prompt_version,
             retrieved_chunk_ids=list(context.chunk_ids),
             context=list(context.refs),
+            citation_report=report,
         )
 
 
