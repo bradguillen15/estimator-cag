@@ -77,6 +77,17 @@ line as grounded / dangling (cites a chunk id that was not retrieved) / insuffic
 (`rag_citations_verified`, warning when something dangles, with `request_id`) and the response carries `citation_report`
 (demo: `scripts/s11/demo_dangling_citation.py`, offline). Retrieval failure → `RetrievalError` (502), LLM failure → 502.
 
+Estimation agent (session 12 pre-work, `services/agent/` + `services/llm/responses.py`, no HTTP endpoint on purpose: a billed gpt-5 loop
+without auth or rate limit): `EstimationAgent.run(transcript)` is a manual reason → act → observe loop over the OpenAI Responses API
+(`AGENT_MODEL=openai/gpt-5`, `AGENT_REASONING_EFFORT=medium`). The only LLM door is the `ResponsesLLMProvider` Protocol
+(`LiteLLMResponsesProvider` over `litellm.aresponses`, normalized `ResponsesTurn`/`ToolCall`; the reasoning summary comes from
+`reasoning={effort, summary: auto}`). Tools (`tools.py`, flat strict schemas): `search_budgets` wraps the RAG retriever (config C, vector +
+rerank, `AGENT_SEARCH_K`), `calculate_estimate` (median + 15% contingency) and `validate_estimate` are pure. The loop chains turns on
+`previous_response_id`, feeds tool errors back as observations, records an `AgentStep` per call (reasoning summary, action, observation),
+stops at `AGENT_MAX_ITERATIONS` round-trips (`stopped_reason=max_iterations`, no estimate) and asks for the final `AgentEstimate` with a
+last tool-less structured turn (total recomputed from the lines). Prompts: `app/prompts/agent/v1/`. Run (billed):
+`uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt`.
+
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
 count and `turns`: the typed message, attachment names and estimate of each turn, oldest first, capped by the
@@ -152,6 +163,7 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
+    ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop)
     ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
@@ -165,6 +177,7 @@ scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (b
 scripts/s11/             # session 11 live: build_contradictions.py loads data/task_corpus_contradictions.json (40h vs 90h, validate by default, `--ingest` is billed and never runs in tests)
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
+scripts/s12/             # session 12: run_agent.py runs the agent on a transcript from data/transcripts/ and prints the trace (BILLED, never in tests)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes

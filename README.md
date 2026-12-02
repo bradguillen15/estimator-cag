@@ -412,6 +412,20 @@ uv run python -m evals.generation.ragas_run --compare               # BILLED; ev
 
 `scripts/s11/demo_dangling_citation.py` shows the citation check offline (no LLM, no DB).
 
+## Estimation agent (session 12)
+
+A hand-written agent loop (no framework) over the OpenAI Responses API turns a meeting transcript into an estimate. It
+decides per component how many `search_budgets` calls to make (vector + rerank over the corpus), costs them with the
+deterministic `calculate_estimate`, checks with `validate_estimate`, and returns the estimate plus a trace (reasoning
+summary, action, observation per step). Code: `app/services/agent/`; settings `AGENT_MODEL` (default `openai/gpt-5`),
+`AGENT_REASONING_EFFORT` (`medium`), `AGENT_MAX_ITERATIONS` (10, the loop guard), `AGENT_SEARCH_K` (5). There is no HTTP endpoint yet.
+
+```bash
+# BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Cheap loop debugging first:
+uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-5-mini --effort minimal
+uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt --out docs/session-12-trace-complex.txt
+```
+
 ## Project structure
 
 ```
@@ -421,7 +435,7 @@ data/           # ingestion catalog, seed files and budgets_sample.json (embeddi
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
 evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
-scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools)
+scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed)
 docs/           # architecture diagrams, screenshots, sample descriptions
 ```
 

@@ -36,7 +36,7 @@ Mode: off. Runner: `uv run pytest` (`pnpm test:api`); pre-commit runs the CI scr
 - [x] A1 Responses API seam: `ResponsesLLMProvider` Protocol + normalized `ResponsesTurn`/`ToolCall` in `llm/base.py`, `LiteLLMResponsesProvider` (`llm/responses.py`) over `litellm.aresponses` (verified in the installed 1.112 source: accepts `previous_response_id`, `reasoning`, `store`, `text_format`, `instructions`), errors to `LLMProviderError`, conftest blocks `responses`/`aresponses`, settings `agent_*`, `get_responses_provider`. Route: delegated writer. Evidence: `tests/test_litellm_responses.py` (5 tests), full suite green. Reasoning summary: `reasoning={effort, summary: auto}`, read from `reasoning` output items. Commit: see git log (`feat(s12): add Responses API provider seam`).
 - [x] A2 Agent schemas + tools (`app/services/agent/{schemas,tools}.py`): flat strict tool schemas, `search_budgets` over the injected retriever (vector + rerank; sector filter applied on chunk metadata `client_sector`, `component_type` appended to the query), pure `calculate_estimate` (median + 15% contingency, empty refs flagged) and `validate_estimate`, never-raising `AgentTools.dispatch`. Route: delegated writer. Evidence: `tests/test_agent_tools.py` (8 tests), full suite green. Commit: `feat(s12): add agent tools and schemas`.
 - [x] A3 Agent loop (`services/agent/loop.py`, prompts `app/prompts/agent/v1/` + `render_agent_prompt`): `EstimationAgent.run` with `previous_response_id` chaining, `call_id` echo, tool errors as observations, trace, max-iterations guard (`stopped_reason=max_iterations`, no final call, pending calls not executed), final turn with `text_format=AgentEstimate` and no tools (invalid output = `no_final_estimate`), total recomputed from lines, token totals. Route: delegated writer. Evidence: `tests/test_agent_loop.py` (7 tests), full suite green. Commit: `feat(s12): add the manual agent loop`.
-- [ ] A4 Runner `scripts/s12/run_agent.py` (billed), sample transcripts, DI provider, README/AGENTS updates; HTTP endpoint only if cheap. Route: delegated writer.
+- [x] A4 Runner `scripts/s12/run_agent.py` (billed; `--model/--effort/--max-iterations/--out`), transcripts copied verbatim to `data/transcripts/session12_{simple,complex}.txt`, DI `get_estimation_agent`, README + AGENTS. Route: delegated writer. HTTP endpoint skipped on purpose: a billed gpt-5 loop with no auth/rate limit, plus the input guardrails would need a transcript-sized variant (not cheap or clean). Evidence: `tests/test_agent_runner.py` (3 tests), full suite green. Commit: `feat(s12): add agent runner, transcripts and docs`.
 
 Delegation trigger evidence: each task touches 2+ non-trivial files; single writer, no parallel writers.
 
@@ -49,8 +49,8 @@ Delegation trigger evidence: each task touches 2+ non-trivial files; single writ
 
 ## Progress
 
-- Reference and our retrieval/provider code mapped. Feature doc created before the first source write.
+- Reference and our retrieval/provider code mapped. Feature doc created before the first source write. A1-A4 implemented, one commit each, `uv run pytest` green after each. The real gpt-5 run (billed) was never executed.
 
 ## Next step
 
-Implement A1.
+User: add the new settings to `.env.example`, run the billed script on the simple then complex transcript to produce the trace deliverable, review, push and open the PR against `session-11/live`.

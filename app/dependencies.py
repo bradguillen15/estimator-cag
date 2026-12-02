@@ -46,9 +46,17 @@ from app.services.ingestion.orchestrator import IngestionService, JobsScope
 from app.services.ingestion.parsers import ParserRegistry, default_registry
 from app.services.ingestion.pii import ConsistentPseudonymizer, build_analyzer
 from app.services.history_compression import HistoryCompressor
+from app.services.agent.loop import EstimationAgent
+from app.services.agent.tools import AgentTools
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
-from app.services.llm.factory import get_critic_provider, get_embedder, get_llm_provider, get_moderator
+from app.services.llm.factory import (
+    get_critic_provider,
+    get_embedder,
+    get_llm_provider,
+    get_moderator,
+    get_responses_provider,
+)
 from app.services.sessions import Session, SessionStore
 from app.services.summarizer import ConversationSummarizer
 
@@ -178,6 +186,23 @@ def get_rag_estimation_service() -> RagEstimationService | None:
         hallucination_gate_enabled=settings.hallucination_gate_enabled,
         hallucination_judge_model=settings.hallucination_judge_model,
         hallucination_numeric_tolerance=settings.hallucination_numeric_tolerance,
+    )
+
+
+def get_estimation_agent() -> EstimationAgent | None:
+    """Session 12 agent: Responses provider + tools over the RAG retriever (vector + rerank). Not cached: cheap to build.
+
+    ``None`` without an OpenAI key (no embeddings, no Responses API); a bad ``AGENT_MODEL`` raises ``ValueError``.
+    """
+    retriever = get_rag_retriever()
+    if retriever is None:
+        return None
+    return EstimationAgent(
+        get_responses_provider(settings),
+        AgentTools(retriever, search_k=settings.agent_search_k),
+        model=settings.agent_model,
+        reasoning_effort=settings.agent_reasoning_effort,
+        max_iterations=settings.agent_max_iterations,
     )
 
 
