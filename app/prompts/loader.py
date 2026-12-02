@@ -320,3 +320,30 @@ def render_rag_prompt(description: str, context_block: str, version: str = RAG_P
         .strip()
     )
     return system, user
+
+
+# Version of the estimation agent prompts (app/prompts/agent/<version>/).
+AGENT_PROMPT_VERSION = "v1"
+
+_AGENT_TAG_RE = re.compile(r"<(/?)\s*transcript\b", re.IGNORECASE)
+
+
+@lru_cache
+def _agent_environment(version: str) -> Environment:
+    version_dir = _PROMPTS_ROOT / "agent" / version
+    if not version_dir.is_dir():
+        raise PromptTemplateError(f"Unknown agent prompt version: {version!r}")
+    return _build_environment(version_dir)
+
+
+def render_agent_prompt(transcript: str, version: str = AGENT_PROMPT_VERSION) -> tuple[str, str]:
+    """Return ``(system, user)`` for the agent's first turn. Transcript tags that would close the block early are defused."""
+    environment = _agent_environment(version)
+    system = environment.get_template("system.j2").render().strip()
+    user = environment.get_template("user.j2").render(transcript=_AGENT_TAG_RE.sub(r"<\1 transcript", transcript.strip())).strip()
+    return system, user
+
+
+def render_agent_final_instruction(version: str = AGENT_PROMPT_VERSION) -> str:
+    """The user turn that asks the agent for its final structured estimate."""
+    return _agent_environment(version).get_template("final.j2").render().strip()
