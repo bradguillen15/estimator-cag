@@ -58,6 +58,17 @@ def test_expand_skips_documents_already_present() -> None:
     assert (result.documents_indexed, result.documents_skipped, len(store.documents)) == (1, 1, 2)
 
 
+def test_expand_skips_a_budget_already_ingested_under_another_source_path() -> None:
+    # Regression: the seed ingest stores BUD-x as `data/budgets_sample.json::BUD-x`; expansion used to look only at
+    # `corpus-expansion::BUD-x`, so the same budget was indexed twice and duplicated every retrieval hit.
+    store, repo = FakeChunkStore(), InMemoryJobsRepository()
+    doc = Budget.model_validate(_budgets(1)[0])
+    service = _service(store, repo)
+    asyncio.run(service._ingest.ingest(source_path=f"data/budgets_sample.json::{doc.budget_id}", document_type="historical_budget", budget=doc))
+    result = asyncio.run(service.expand([doc]))
+    assert (result.documents_indexed, result.documents_skipped, len(store.documents)) == (0, 1, 1)
+
+
 def _client(service: CorpusIndexService | None) -> TestClient:
     app.dependency_overrides[get_corpus_index_service] = lambda: service
     return TestClient(app)

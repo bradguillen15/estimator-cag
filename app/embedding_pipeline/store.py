@@ -28,6 +28,10 @@ class ChunkStoreTransaction(Protocol):
 
     async def find_document_id(self, source_path: str) -> int | None: ...
 
+    async def find_document_id_by_budget_id(self, budget_id: str) -> int | None:
+        """A document whose metadata carries ``budget_id``, whatever its ``source_path``."""
+        ...
+
     async def add_document_with_chunks(
         self,
         *,

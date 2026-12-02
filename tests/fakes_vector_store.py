@@ -122,6 +122,9 @@ class _FakeTransaction:
     async def find_document_id(self, source_path: str) -> int | None:
         return next((d.id for d in self._store.documents if d.source_path == source_path), None)
 
+    async def find_document_id_by_budget_id(self, budget_id: str) -> int | None:
+        return next((d.id for d in self._store.documents if d.metadata.get("budget_id") == budget_id), None)
+
     async def add_document_with_chunks(
         self,
         *,

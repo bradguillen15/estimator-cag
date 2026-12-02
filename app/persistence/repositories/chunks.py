@@ -111,6 +111,10 @@ class SqlChunkStoreTransaction:
         stmt = select(DocumentRow.id).where(DocumentRow.source_path == source_path).limit(1)
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
+    async def find_document_id_by_budget_id(self, budget_id: str) -> int | None:
+        stmt = select(DocumentRow.id).where(DocumentRow.metadata_["budget_id"].astext == budget_id).limit(1)
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
     async def add_document_with_chunks(
         self,
         *,

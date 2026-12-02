@@ -56,6 +56,8 @@ Delegation trigger evidence: mapping needed 4+ files (delegated); each task touc
 
 - Branch created from `session-11/pre-work`. Mapping done. L1-L8 implemented, one commit each (L1 folded into L2), `uv run pytest` green after each. Billed paths (contradictions `--ingest`, gated RAGAS runs) were never run. Verified live (2026-12-01): API boots, `/health` ok, `GET /embeddings/index/stats` against Postgres (17 budgets / 60 chunks, HNSW detected on all three tables), `POST /embeddings/index/runs` with a duplicate budget completes with documents_processed=1 (SQL `set_documents_count`).
 
+- Fix (2026-12-02): corpus expansion skipped duplicates by `source_path` only, so a budget already seeded as `data/budgets_sample.json::BUD-x` was indexed again as `corpus-expansion::BUD-x` (found by the session 12 agent run: every search returned the same budget twice). Now it also checks `budget_id` in the document metadata (`find_document_id_by_budget_id`); regression test in `tests/test_corpus_index.py`, lookup verified against live Postgres.
+
 ## Next step
 
 User: add the new settings to `.env.example` (listed in the writer report), review, push and open the PR against `session-11/pre-work`.

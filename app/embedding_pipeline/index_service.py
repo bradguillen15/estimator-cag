@@ -1,8 +1,8 @@
 """Incremental corpus expansion (session 11 live): add NEW budgets and index them.
 
 A thin batch loop over ``EmbeddingIngestService.ingest`` (chunk -> embed -> persist, with its duplicate guard), so no
-ingest logic is re-implemented. It skips documents already present (same ``source_path``) instead of failing the
-batch, and reports per-document progress through ``on_progress``. Budgets land in the ``chunks`` collection, where the
+ingest logic is re-implemented. It skips documents already present (same ``budget_id`` in the document metadata,
+whatever the ``source_path``, or the same ``source_path``) instead of failing the batch, and reports per-document progress through ``on_progress``. Budgets land in the ``chunks`` collection, where the
 HNSW halfvec index picks them up incrementally. The same embedding model is used; re-embedding the existing corpus is
 out of scope.
 
@@ -60,6 +60,15 @@ class CorpusIndexService:
         indexed = skipped = chunks = 0
         for document in documents:
             source_path = f"{source_prefix}::{document.budget_id}"
+            # The budget id is the identity: the same budget may already be in under another source path (seed ingest).
+            async with self._store.transaction() as tx:
+                existing_id = await tx.find_document_id_by_budget_id(document.budget_id)
+            if existing_id is not None:
+                skipped += 1
+                log.info("corpus_expansion_skip_duplicate", source_path=source_path, existing_document_id=existing_id)
+                if on_progress is not None:
+                    on_progress(indexed + skipped)
+                continue
             try:
                 response = await self._ingest.ingest(source_path=source_path, document_type=document_type, budget=document)
                 indexed += 1
