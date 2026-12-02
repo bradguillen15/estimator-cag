@@ -50,6 +50,8 @@ def _forbid_real_llm_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(litellm, "completion", _blocked)
     monkeypatch.setattr(litellm, "moderation", _blocked)
     monkeypatch.setattr(litellm, "embedding", _blocked)
+    monkeypatch.setattr(litellm, "responses", _blocked)
+    monkeypatch.setattr(litellm, "aresponses", _blocked)
 
 
 class FakeProvider:

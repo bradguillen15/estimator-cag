@@ -1,10 +1,11 @@
 """Builds the LLM provider (LiteLLM) from the ``LLM_MODELS`` setting."""
 
 from app.config import Settings
-from app.services.llm.base import EmbeddingProvider, EstimationLLMProvider, ModerationProvider
+from app.services.llm.base import EmbeddingProvider, EstimationLLMProvider, ModerationProvider, ResponsesLLMProvider
 from app.services.llm.embeddings import LiteLLMEmbedder
 from app.services.llm.litellm import LiteLLMProvider
 from app.services.llm.moderation import LiteLLMModerator
+from app.services.llm.responses import LiteLLMResponsesProvider
 
 
 def _require_key(name: str, value: str | None) -> str:
@@ -79,3 +80,15 @@ def get_embedder(settings: Settings) -> EmbeddingProvider:
         )
     env_name, key = key_by_prefix[prefix]
     return LiteLLMEmbedder(model=settings.embedding_model, api_key=_require_key(env_name, key))
+
+
+def get_responses_provider(settings: Settings) -> ResponsesLLMProvider:
+    """Responses API provider for the agent. Only OpenAI models are reachable through it (``AGENT_MODEL``)."""
+    prefix = settings.agent_model.split("/", 1)[0]
+    if "/" not in settings.agent_model or prefix != "openai":
+        raise ValueError(f"Unsupported AGENT_MODEL: {settings.agent_model!r}. Use 'openai/<model>' (Responses API).")
+    return LiteLLMResponsesProvider(
+        api_keys={"openai": _require_key("OPENAI_API_KEY", settings.openai_api_key)},
+        timeout=max(settings.llm_timeout, 120),
+        retries=settings.llm_retries,
+    )

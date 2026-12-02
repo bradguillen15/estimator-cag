@@ -95,6 +95,13 @@ class Settings(BaseSettings):
     augmentation_reorder: bool = True
     synthesis_enabled: bool = True
     synthesis_contradiction_threshold: float = Field(default=0.35, ge=0.0)
+    # Estimation agent (session 12): a manual tool loop over the OpenAI Responses API (via LiteLLM). AGENT_MODEL is one
+    # "<provider>/<model>" entry; AGENT_MAX_ITERATIONS caps the Responses round-trips of one run (the loop guard);
+    # AGENT_SEARCH_K is how many budgets each search_budgets call returns.
+    agent_model: str = "openai/gpt-5"
+    agent_reasoning_effort: Literal["minimal", "low", "medium", "high"] = "medium"
+    agent_max_iterations: int = Field(default=10, ge=1, le=50)
+    agent_search_k: int = Field(default=5, ge=1, le=20)
     app_env: str
     log_level: str
 
