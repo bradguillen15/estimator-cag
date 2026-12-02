@@ -51,8 +51,8 @@ Mode: off (project config). Runner: `uv run pytest` (`pnpm test:api`); pre-commi
 - [x] L1 Hours tools: `derive_task_hours` + `search_historical_tasks` tools, schemas, `HistoricalTaskSearcher`, public consensus alias, settings. Route: delegated writer. Evidence: `tests/test_agent_hours_tools.py` (7 tests), full suite green. Commit: b22fe3a.
 - [x] L2 Phase agents: structure turn + hours recovery loop, prompts and loader, shared tool-call execution. Route: delegated writer. Evidence: `tests/test_agent_phases.py` (7 tests), full suite green; `EstimationAgent` now delegates to the shared `run_tool_calls` (its 7 loop tests unchanged). Commit: d5cf225.
 - [x] L3 Wizard service (hybrid) + API schemas + router + gate + guardrails + DI + main. Route: delegated writer. Evidence: `tests/test_agent_wizard.py` (12 tests: merge only grounded tasks, agent never invoked when nothing flagged, 404 gate even with invalid body, 400 injection on brief/persona/task text, 502/500 mapping, DI wiring), full suite green. Recovered rows also take the agent's own neighbours and dispersion (stale baseline range dropped). Commit: 3e9ef08.
-- [x] L4 Runner wizard mode + Meridiano transcript. Route: delegated writer. Evidence: `--wizard` in `scripts/s12/run_agent.py` (structure, then recovery over every proposed task; billed, never run), transcript copied verbatim (`cmp` identical) to `data/transcripts/session12_meridiano.txt`, render/flatten covered in `tests/test_agent_runner.py`, suite green. Commit: pending.
-- [ ] L5 Docs (README, AGENTS) and commit hashes. Route: inline.
+- [x] L4 Runner wizard mode + Meridiano transcript. Route: delegated writer. Evidence: `--wizard` in `scripts/s12/run_agent.py` (structure, then recovery over every proposed task; billed, never run), transcript copied verbatim (`cmp` identical) to `data/transcripts/session12_meridiano.txt`, render/flatten covered in `tests/test_agent_runner.py`, suite green. Commit: 67b8df4.
+- [x] L5 Docs (README agent section + wizard table, AGENTS §1 flow paragraph and §3.1 tree) and commit hashes. Route: inline. Commit: this docs commit (`docs(s12): ...`, last on the branch).
 
 Delegation trigger evidence: single writer; each task touches 2+ non-trivial files.
 
@@ -66,8 +66,10 @@ Delegation trigger evidence: single writer; each task touches 2+ non-trivial fil
 
 ## Progress
 
-- Reference diff and our modules mapped; feature doc created before the first source write.
+- Reference diff and our modules mapped; feature doc created before the first source write. L1-L4 implemented, one commit each (b22fe3a, d5cf225, 3e9ef08, 67b8df4), `uv run pytest` green after each. Billed paths (real gpt-5 structure/recovery loops, `--wizard`) were never run.
+- New settings (user adds to `.env.example`): `AGENT_ENDPOINT_ENABLED=false`, `AGENT_SEARCH_DISTANCE_THRESHOLD=0.6`, `AGENT_RECOVERY_MIN_RELIABILITY=0.35`.
+- Unverified: live behaviour of the hours loop against Postgres with real embeddings, and `text_format=AgentStructure` strict-schema acceptance by `litellm.aresponses` (unit-tested with fakes only).
 
 ## Next step
 
-L1.
+User: add the new settings to `.env.example`, run a billed `--wizard` pass on a small model to verify the structure schema and the recovery loop live, review and push.

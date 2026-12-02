@@ -77,8 +77,8 @@ line as grounded / dangling (cites a chunk id that was not retrieved) / insuffic
 (`rag_citations_verified`, warning when something dangles, with `request_id`) and the response carries `citation_report`
 (demo: `scripts/s11/demo_dangling_citation.py`, offline). Retrieval failure → `RetrievalError` (502), LLM failure → 502.
 
-Estimation agent (session 12 pre-work, `services/agent/` + `services/llm/responses.py`, no HTTP endpoint on purpose: a billed gpt-5 loop
-without auth or rate limit): `EstimationAgent.run(transcript)` is a manual reason → act → observe loop over the OpenAI Responses API
+Estimation agent (session 12 pre-work, `services/agent/` + `services/llm/responses.py`; the one-shot `EstimationAgent` has no HTTP endpoint on purpose,
+the wizard phases below do, gated): `EstimationAgent.run(transcript)` is a manual reason → act → observe loop over the OpenAI Responses API
 (`AGENT_MODEL=openai/gpt-5`, `AGENT_REASONING_EFFORT=medium`). The only LLM door is the `ResponsesLLMProvider` Protocol
 (`LiteLLMResponsesProvider` over `litellm.aresponses`, normalized `ResponsesTurn`/`ToolCall`; the reasoning summary comes from
 `reasoning={effort, summary: auto}`). Tools (`tools.py`, flat strict schemas): `search_budgets` wraps the RAG retriever (config C, vector +
@@ -87,6 +87,17 @@ rerank, `AGENT_SEARCH_K`), `calculate_estimate` (median + 15% contingency) and `
 stops at `AGENT_MAX_ITERATIONS` round-trips (`stopped_reason=max_iterations`, no estimate) and asks for the final `AgentEstimate` with a
 last tool-less structured turn (total recomputed from the lines). Prompts: `app/prompts/agent/v1/`. Run (billed):
 `uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt`.
+
+Agent in the wizard (session 12 live, `services/agent/{phases,wizard}.py` + `routers/agent_estimations.py` + `schemas/agent_estimation.py`):
+`POST /api/v1/estimate/agent/structure` (`StructureAgent`: one tool-less structured turn, modules → tasks, no hours) and
+`POST /api/v1/estimate/agent/hours` (`AgentWizardService.estimate_hours`, HYBRID: `TaskHoursEstimator.estimate_all` first, then
+`HoursRecoveryAgent` only over the flagged tasks (no match / `hours_range` / reliability under `AGENT_RECOVERY_MIN_RELIABILITY`); its tools
+are `search_historical_tasks` over `HistoricalTaskSearcher` (`embedding_pipeline/agent_retrieval.py`, `chunk_type='historical_task'`, cutoff
+`AGENT_SEARCH_DISTANCE_THRESHOLD`), `derive_task_hours` (the injected `distance_weighted_consensus`, the same arithmetic as the per-task path) and
+`validate_estimate`; recovered hours come from tool output, never model text; the loop's tool-call execution is shared with `EstimationAgent`
+via `loop.run_tool_calls`). The router is gated by `require_agent_endpoint` (`AGENT_ENDPOINT_ENABLED`, default false → 404 before body
+validation); `get_safe_agent_*_request` run the input guardrails on the brief, persona and every task text. Per-request model override is
+deliberately absent. Run both phases from the CLI (billed): `scripts/s12/run_agent.py <transcript> --wizard`.
 
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
@@ -163,13 +174,13 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
-    ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop)
+    ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop, shared `run_tool_calls`) · phases.py (StructureAgent, HoursRecoveryAgent) · wizard.py (AgentWizardService: structure + hybrid hours; TaskHoursTools in tools.py)
     ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
 
-app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); see §7 #12
+app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); session 12 live: agent_retrieval (HistoricalTaskSearcher for the agent); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
