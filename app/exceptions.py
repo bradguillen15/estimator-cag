@@ -17,6 +17,10 @@ class LLMProviderError(EstimationError):
     """The LLM provider failed (network, timeout, rate limit, empty answer…)."""
 
 
+class RetrievalError(EstimationError):
+    """Retrieval failed (embeddings API, database or reranker) while building the RAG context."""
+
+
 class SessionNotFoundError(EstimationError):
     """The ``session_id`` is unknown: never created, or lost on a service restart."""
 

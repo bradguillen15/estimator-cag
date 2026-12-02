@@ -11,7 +11,7 @@ dependencies = [
     "fastapi>=0.141.1",
     "httpx>=0.28.1",
     "jinja2>=3.1.6",
-    "litellm>=1.83.0",
+    "litellm>=1.112.0",
     "openai>=3.13.0",
     "pandas>=3.0.6",
     "pandera>=0.34.1",
@@ -40,6 +40,7 @@ dev = [
     "fpdf2>=2.8.9",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
+    "ragas>=0.4.4",
 ]
 
 [tool.pytest.ini_options]

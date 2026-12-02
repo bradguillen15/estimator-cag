@@ -287,3 +287,36 @@ def render_critic_prompt(
         .strip()
     )
     return system, user
+
+
+# Default version of the RAG estimate prompt (app/prompts/rag/<version>/); the effective one is ``RAG_PROMPT_VERSION``.
+RAG_PROMPT_VERSION = "v2"
+
+_RAG_TAG_RE = re.compile(r"<(/?)\s*(project_description|sources)\b", re.IGNORECASE)
+
+
+@lru_cache
+def _rag_environment(version: str) -> Environment:
+    version_dir = _PROMPTS_ROOT / "rag" / version
+    if not version_dir.is_dir():
+        raise PromptTemplateError(f"Unknown RAG prompt version: {version!r}")
+    return _build_environment(version_dir)
+
+
+def render_rag_prompt(description: str, context_block: str, version: str = RAG_PROMPT_VERSION) -> tuple[str, str]:
+    """Return ``(system, user)`` prompts for the structured RAG estimate.
+
+    ``context_block`` is the already assembled ``<source>`` block. The description is user text: tags that would close
+    the template's blocks early are defused.
+    """
+    environment = _rag_environment(version)
+    system = environment.get_template("system.j2").render().strip()
+    user = (
+        environment.get_template("user.j2")
+        .render(
+            description=_RAG_TAG_RE.sub(r"<\1 \2", description.strip()),
+            context_block=context_block,
+        )
+        .strip()
+    )
+    return system, user

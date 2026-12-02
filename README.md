@@ -238,6 +238,7 @@ directly and is mounted without `/api/v1`.
 | `POST` | `/search` | `{query, k, mode, rerank, search_time_ms, embed_ms, retrieval_ms, rerank_ms, results: [{chunk_id, document_id, chunk_type, content, distance, rrf_score, rerank_score, metadata}]}`; body `{"query", "k": 5, "mode"?, "rerank"?}` (`k` 1-50, bad `mode` or `k` → **422**); with `rerank` on, `RERANK_TOP_N` hits are returned; empty corpus = 200 with no results |
 | `POST` | `/search/advanced` | `{query, k, stages, routing: {level, targets, reason}, technique, subqueries, cardinality, ignored_filters, search_time_ms, results: [{...hit, collection, score}]}`; body `{"query", "k": 5, "collections"?, "mode"?, "rerank"?, "routing_enabled"?, "query_transform_enabled"?, "temporal_decay_enabled"?}` (toggles default to the settings). Stages: route (explicit → rules → LLM → all) → query transform (expansion = RRF, decomposition = round-robin) → per-collection × per-sub-query recall → round-robin across collections → rerank (sigmoid on the logits) → temporal decay (dates from the collections registry) → top-`k`. Hard filters (`technologies`, `sectors`, `min_date`, `doc_version`) are accepted but **not applied** yet (the store has no metadata filtering); they come back in `ignored_filters`. **500** on no `OPENAI_API_KEY`, reranker missing or store failure |
 | `POST` | `/estimate/tasks/hours` | `{tasks: [{module, task, estimated_hours, reliability, has_match, dispersion, neighbors: [{source_id, budget_id, estimated_hours, distance}]}]}` in submission order; body `{"modules": [{"name", "tasks": [{"name", "description"?}]}]}`. Per task: vector k-NN over the `historical_task` chunks (`TASK_HOURS_TOP_K`, default 5), neighbours farther than `TASK_HOURS_DISTANCE_THRESHOLD` (default 0.45) dropped, inverse-distance weighted consensus; no neighbour left = `has_match: false` and no hours. Load the corpus first: `uv run python scripts/s10/build_task_corpus.py --ingest` (billed embeddings). **422** on empty `modules`; **500** on no `OPENAI_API_KEY` or store failure |
+| `POST` | `/api/v1/estimate/rag` | `{estimate: {summary, line_items: [{component, hours | null, rationale, grounded, sources: [{chunk_id, document_id, evidence}]}], total_hours, confidence, assumptions, insufficient_context, insufficient_reason}, prompt_version, retrieved_chunk_ids, context: [{chunk_id, document_id, budget_id, chunk_type}], citation_report: {total_lines, grounded, dangling, insufficient, dangling_citations: [{line_index, component, chunk_ids}]}}`; body `{"description", "k"?}`. Structured estimate grounded in the retrieved chunks (vector + rerank, `RAG_RETRIEVAL_K`, default 8; prompt `app/prompts/rag/<RAG_PROMPT_VERSION>/`). Input guardrails first (**400** on injection/moderation). Nothing retrieved = `insufficient_context: true` without an LLM call; `total_hours` is recomputed from the grounded lines; a line the sources do not support is `grounded: false` with null hours and no sources. Citations are verified against the retrieved chunk ids (`citation_report`; dangling ones are logged). **422** invalid body; **502** retrieval or LLM failure; **500** no `OPENAI_API_KEY`. Needs the corpus ingested in Postgres |
 
 `scripts/query_examples.py` ingests the whole sample corpus (idempotent: 409s are skipped; 17 budgets → 60
 chunks) and runs five queries (direct match, reformulation, out of domain, ambiguous, very specific), printing
@@ -393,6 +394,18 @@ latency). Results and conclusions: [evals/retrieval/REPORT.md](evals/retrieval/R
 uv run python -m app.embedding_pipeline.verify_reranker   # downloads and checks the cross-encoder
 uv run python -m evals.retrieval.run --repeats 10         # needs Postgres (migrated + ingested) and OPENAI_API_KEY
 ```
+
+## RAG generation evaluation (RAGAS)
+
+`evals/generation/` scores the RAG estimate generator (`POST /api/v1/estimate/rag`) on queries q1-q5 of the same golden set
+(each has a `ground_truth` derived from the recorded budget hours) with faithfulness, answer relevancy, context precision
+and context recall. Method and (pending) results: [evals/generation/REPORT.md](evals/generation/REPORT.md).
+
+```bash
+uv run python -m evals.generation.ragas_run   # BILLED; needs Postgres with the corpus, OPENAI_API_KEY and the LLM_MODELS keys
+```
+
+`scripts/s11/demo_dangling_citation.py` shows the citation check offline (no LLM, no DB).
 
 ## Project structure
 

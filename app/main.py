@@ -22,11 +22,12 @@ from app.exceptions import (
     IngestionSourceNotIncludedError,
     LLMProviderError,
     PromptTemplateError,
+    RetrievalError,
     SessionNotFoundError,
     UnknownPromptVersionError,
 )
 from app.logging_config import configure_logging
-from app.routers import estimations, ingestion, sessions
+from app.routers import estimations, ingestion, rag_estimations, sessions
 
 configure_logging()
 
@@ -81,6 +82,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(RequestContextMiddleware)
 app.include_router(estimations.router, prefix="/api/v1")
+app.include_router(rag_estimations.router, prefix="/api/v1")
 app.include_router(sessions.router, prefix="/api/v1")
 app.include_router(ingestion.router)
 app.include_router(embeddings_router)
@@ -139,6 +141,11 @@ async def _ingestion_source_not_included(_: Request, exc: IngestionSourceNotIncl
 
 @app.exception_handler(LLMProviderError)
 async def _llm_provider_error(_: Request, exc: LLMProviderError) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+@app.exception_handler(RetrievalError)
+async def _retrieval_error(_: Request, exc: RetrievalError) -> JSONResponse:
     return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 

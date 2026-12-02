@@ -30,6 +30,7 @@ from app.persistence.repositories.chunks import PostgresChunkStore
 from app.persistence.repositories.jobs import sql_jobs_scope
 from app.persistence.repositories.mappings import PostgresMappingStore
 from app.prompts.loader import PROMPT_VERSION, available_prompt_versions
+from app.schemas.rag_estimation import RagEstimateRequest
 from app.schemas.estimations import Audience, DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.attachments import MAX_ATTACHMENT_BYTES, Attachment, check_attachment_count
 from app.services.cache.factory import get_response_cache
@@ -44,6 +45,7 @@ from app.services.ingestion.orchestrator import IngestionService, JobsScope
 from app.services.ingestion.parsers import ParserRegistry, default_registry
 from app.services.ingestion.pii import ConsistentPseudonymizer, build_analyzer
 from app.services.history_compression import HistoryCompressor
+from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import get_critic_provider, get_embedder, get_llm_provider, get_moderator
 from app.services.sessions import Session, SessionStore
@@ -129,6 +131,38 @@ def get_advanced_retriever() -> AdvancedRetriever | None:
         defaults=StageConfig.from_settings(settings),
         provider=provider,
         reranker=get_reranker(),
+    )
+
+
+@lru_cache
+def get_rag_retriever() -> SemanticRetriever | None:
+    """Retriever for the RAG estimate: vector + rerank (config C); the rerank cut is ``RAG_RETRIEVAL_K``."""
+    embedder = get_openai_embedder()
+    if embedder is None:
+        return None
+    return SemanticRetriever(
+        embedder=embedder,
+        store=get_chunk_store(),
+        reranker=get_reranker(),
+        default_mode="vector",
+        default_rerank=True,
+        recall_k=max(settings.rerank_recall_k, settings.rag_retrieval_k),
+        rerank_top_n=settings.rag_retrieval_k,
+        rrf_k=settings.rrf_k,
+    )
+
+
+@lru_cache
+def get_rag_estimation_service() -> RagEstimationService | None:
+    """RAG estimate use case; ``None`` without an OpenAI key (the router maps it to a 500)."""
+    retriever = get_rag_retriever()
+    if retriever is None:
+        return None
+    return RagEstimationService(
+        retriever=retriever,
+        provider=get_llm_provider(settings),
+        default_k=settings.rag_retrieval_k,
+        prompt_version=settings.rag_prompt_version,
     )
 
 
@@ -233,6 +267,16 @@ def get_safe_request(
     version is validated first, so an invalid one never reaches the guardrails.
     """
     return service.prepare(body)
+
+
+@lru_cache
+def _get_input_guardrails() -> InputGuardrails:
+    return InputGuardrails(moderator=_get_moderator())
+
+
+def get_safe_rag_request(body: RagEstimateRequest) -> RagEstimateRequest:
+    """The RAG request after the input guardrails (rejection = HTTP 400 before the handler runs)."""
+    return body.model_copy(update={"description": _get_input_guardrails().check(body.description)})
 
 
 def get_safe_session_request(
