@@ -41,7 +41,7 @@ Mode: off. Runner: `pnpm test:api` (`uv run pytest`); pre-commit runs the CI scr
 - [x] L5 Corpus index infra: `set_documents_count` on jobs repos, `corpus_stats` on the chunk store. Route: delegated writer. Evidence: `CollectionStats` schema, in-memory/Sql `set_documents_count`, `ChunkStore.corpus_stats` (Postgres: index lookup `{table}_embedding_halfvec_idx`), fake store updated; tests in `test_ingestion_jobs.py`, `test_corpus_stats.py`; the Postgres query is not exercised (tests never touch Postgres). Commit: see git log.
 - [x] L6 Corpus expansion service + router (`/embeddings/index/runs`, `/jobs/{id}`, `/stats`). Route: delegated writer. Evidence: `tests/test_corpus_index.py` (9 tests), suite green; README + AGENTS updated (also the L3/L4 README rows). Job lifecycle lives in `CorpusIndexService` (injected `JobsScope`) so the router has no DB access; no `chunk_type` in the request (budgets only). Commit: see git log.
 - [x] L7 Contradictions fixture + `scripts/s11/build_contradictions.py`. Route: delegated writer. Evidence: `tests/test_contradictions_fixture.py` (4 tests); fixture copied verbatim (its recorded `total_estimated_hours` 88/72 differs from the component sums, left as in the reference); script validates by default, `--ingest` is billed and never run. Commit: see git log.
-- [ ] L8 Generation eval stages: `--config`, `--gate`, `--monitor`, `--compare`, baseline from our RESULTS.md. Route: delegated writer.
+- [x] L8 Generation eval stages: `--config`, `--gate`, `--monitor`, `--compare`, baseline from our RESULTS.md. Route: delegated writer. Evidence: `tests/test_generation_stages.py` (13 tests), suite green; `baseline.json` holds our 0.537/0.431/1.000/0.900 with tolerance 0.05; billed modes not run. Synthesis is not a stage (it only affects task hours): `full` = gate + augmentation. Commit: see git log.
 
 Delegation trigger evidence: mapping needed 4+ files (delegated); each task touches 2+ non-trivial files.
 
@@ -54,8 +54,8 @@ Delegation trigger evidence: mapping needed 4+ files (delegated); each task touc
 
 ## Progress
 
-- Branch created from `session-11/pre-work`. Mapping done.
+- Branch created from `session-11/pre-work`. Mapping done. L1-L8 implemented, one commit each (L1 folded into L2), `uv run pytest` green after each. Billed paths (contradictions `--ingest`, gated RAGAS runs) were never run.
 
 ## Next step
 
-L1.
+User: add the new settings to `.env.example` (listed in the writer report), review, push and open the PR against `session-11/pre-work`.

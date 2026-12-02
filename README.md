@@ -406,6 +406,8 @@ and context recall. Method and (pending) results: [evals/generation/REPORT.md](e
 
 ```bash
 uv run python -m evals.generation.ragas_run   # BILLED; needs Postgres with the corpus, OPENAI_API_KEY and the LLM_MODELS keys
+uv run python -m evals.generation.ragas_run --gate --config full   # BILLED; exit 1 on a regression vs evals/generation/baseline.json
+uv run python -m evals.generation.ragas_run --compare               # BILLED; every stage config (baseline, gate, augment, full)
 ```
 
 `scripts/s11/demo_dangling_citation.py` shows the citation check offline (no LLM, no DB).

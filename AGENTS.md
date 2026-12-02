@@ -170,7 +170,7 @@ scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tool
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes
 
 evals/                   # Dev tool: golden_dataset.json, dataset.py, metrics.py, run.py (`pnpm evals`). May import app.*; app/ never imports evals
-evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), ragas_run.py (billed RAGAS run), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
+evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), stages.py (pure: stage configs, regression gate vs baseline.json), ragas_run.py (billed RAGAS run; `--config`, `--gate`, `--monitor`, `--compare`), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
 evals/stress/            # CAG stress-test harness (scenarios, metrics, run.py, REPORT.md); billed LLM calls, never part of pytest/CI
 
 web/src/                 # React UI — talks to the API over HTTP only, never imports Python
