@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from functools import lru_cache
@@ -347,3 +348,31 @@ def render_agent_prompt(transcript: str, version: str = AGENT_PROMPT_VERSION) ->
 def render_agent_final_instruction(version: str = AGENT_PROMPT_VERSION) -> str:
     """The user turn that asks the agent for its final structured estimate."""
     return _agent_environment(version).get_template("final.j2").render().strip()
+
+
+_AGENT_TASKS_TAG_RE = re.compile(r"<(/?)\s*tasks\b", re.IGNORECASE)
+
+
+def _with_persona(system: str, persona: str | None) -> str:
+    """Operator instructions go after the fixed rules, under their own heading."""
+    return f"{system}\n\n# Additional operator instructions\n{persona.strip()}" if persona and persona.strip() else system
+
+
+def render_agent_structure_prompt(
+    brief: str, persona: str | None = None, version: str = AGENT_PROMPT_VERSION
+) -> tuple[str, str]:
+    """``(system, user)`` of the structure phase (no tools). Brief tags that would close the block early are defused."""
+    environment = _agent_environment(version)
+    system = _with_persona(environment.get_template("structure_system.j2").render().strip(), persona)
+    user = environment.get_template("structure_user.j2").render(brief=_AGENT_TAG_RE.sub(r"<\1 transcript", brief.strip()))
+    return system, user.strip()
+
+
+def render_agent_hours_prompt(
+    tasks: list[dict[str, str | None]], persona: str | None = None, version: str = AGENT_PROMPT_VERSION
+) -> tuple[str, str]:
+    """``(system, user)`` of the hours recovery loop. Each task is one JSON line, so its text cannot break the block."""
+    environment = _agent_environment(version)
+    system = _with_persona(environment.get_template("hours_system.j2").render().strip(), persona)
+    lines = [_AGENT_TASKS_TAG_RE.sub(r"<\1 tasks", json.dumps(task, ensure_ascii=False)) for task in tasks]
+    return system, environment.get_template("hours_user.j2").render(tasks=lines).strip()
