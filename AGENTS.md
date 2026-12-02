@@ -61,6 +61,9 @@ tests). `BudgetComponent.module` is optional and, when set, shows up in the chun
 `/estimate`: input guardrails (`get_safe_rag_request`) → `RagEstimationService` → retrieval (config C: vector + rerank, cut at
 `RAG_RETRIEVAL_K`) → `context_assembler` (each chunk in a `<source chunk_id document_id budget_id>` element; the ids given to the
 model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
+Between retrieval and assembly, `services/rag/augmentation.py` (flags `AUGMENTATION_*`) compresses each chunk to its figure/id lines and edge-loads the order (ids preserved, so citations still verify).
+After generation, `services/rag/hallucination.py` (`HALLUCINATION_GATE_ENABLED`) grades each grounded line against the hours its cited chunks record (numeric anchor, `HALLUCINATION_NUMERIC_TOLERANCE`)
+plus one batched strict judge call (`HALLUCINATION_JUDGE_MODEL`; a judge failure falls back to anchor-only); any degraded line lowers confidence to `low` and the verdict is the optional `hallucination_report` of the response.
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
 Prompt v2 (default) forces line-level citations: each line item carries `grounded` and `sources` (`chunk_id`, `document_id`,
 verbatim `evidence`); a component without support is `grounded=false`, hours null, no sources (never invented hours), enforced
@@ -144,7 +147,7 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
-    ├── rag/                    # RAG estimate (session 11): context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
+    ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py

@@ -166,6 +166,9 @@ def get_rag_estimation_service() -> RagEstimationService | None:
         augmentation_enabled=settings.augmentation_enabled,
         augmentation_compress=settings.augmentation_compress,
         augmentation_reorder=settings.augmentation_reorder,
+        hallucination_gate_enabled=settings.hallucination_gate_enabled,
+        hallucination_judge_model=settings.hallucination_judge_model,
+        hallucination_numeric_tolerance=settings.hallucination_numeric_tolerance,
     )
 
 
