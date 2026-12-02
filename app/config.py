@@ -83,6 +83,18 @@ class Settings(BaseSettings):
     # (retrieval is vector + cross-encoder rerank, so this is also the rerank cut).
     rag_prompt_version: str = "v2"
     rag_retrieval_k: int = Field(default=8, ge=1, le=20)
+    # RAG quality (session 11 live). Augmentation shapes the retrieved chunks before assembly (extractive compression,
+    # edge-loaded reorder). The hallucination gate checks each grounded line against the hours its cited chunks record
+    # (numeric anchor, tolerance = allowed relative over-estimate) plus one batched judge call on HALLUCINATION_JUDGE_MODEL.
+    # Synthesis turns task-hour neighbours that disagree (dispersion above the threshold) into an hours range.
+    hallucination_gate_enabled: bool = True
+    hallucination_judge_model: str = "openai/gpt-4o-mini"
+    hallucination_numeric_tolerance: float = Field(default=0.5, gt=0.0)
+    augmentation_enabled: bool = True
+    augmentation_compress: bool = True
+    augmentation_reorder: bool = True
+    synthesis_enabled: bool = True
+    synthesis_contradiction_threshold: float = Field(default=0.35, ge=0.0)
     app_env: str
     log_level: str
 

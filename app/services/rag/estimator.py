@@ -17,6 +17,7 @@ from app.exceptions import RetrievalError
 from app.prompts.loader import RAG_PROMPT_VERSION, render_rag_prompt
 from app.schemas.rag_estimation import RagEstimate, RagEstimateResponse
 from app.services.llm.base import StructuredLLMProvider
+from app.services.rag.augmentation import augment_hits
 from app.services.rag.citations import verify_citations
 from app.services.rag.context_assembler import assemble_context
 
@@ -50,11 +51,17 @@ class RagEstimationService:
         provider: StructuredLLMProvider,
         default_k: int = 8,
         prompt_version: str = RAG_PROMPT_VERSION,
+        augmentation_enabled: bool = False,
+        augmentation_compress: bool = True,
+        augmentation_reorder: bool = True,
     ) -> None:
         self._retriever = retriever
         self._provider = provider
         self._default_k = default_k
         self._prompt_version = prompt_version
+        self._augmentation_enabled = augmentation_enabled
+        self._augmentation_compress = augmentation_compress
+        self._augmentation_reorder = augmentation_reorder
 
     async def estimate(self, description: str, k: int | None = None) -> RagEstimateResponse:
         """``description`` must already have passed the input guardrails. Raises ``RetrievalError`` / ``LLMProviderError``."""
@@ -64,7 +71,10 @@ class RagEstimationService:
             log.error("rag_retrieval_failed", error_type=type(exc).__name__, error=str(exc)[:300])
             raise RetrievalError("No se pudo recuperar el contexto histórico.") from exc
 
-        context = assemble_context(retrieved.results)
+        hits = retrieved.results
+        if self._augmentation_enabled:
+            hits = augment_hits(hits, compress=self._augmentation_compress, reorder=self._augmentation_reorder)
+        context = assemble_context(hits)
         if not context.chunk_ids:
             log.info("rag_estimate_no_context")
             estimate = insufficient_estimate(_NO_CONTEXT_REASON)

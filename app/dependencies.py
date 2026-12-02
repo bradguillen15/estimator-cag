@@ -163,6 +163,9 @@ def get_rag_estimation_service() -> RagEstimationService | None:
         provider=get_llm_provider(settings),
         default_k=settings.rag_retrieval_k,
         prompt_version=settings.rag_prompt_version,
+        augmentation_enabled=settings.augmentation_enabled,
+        augmentation_compress=settings.augmentation_compress,
+        augmentation_reorder=settings.augmentation_reorder,
     )
 
 

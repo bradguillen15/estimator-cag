@@ -1,0 +1,61 @@
+# Session 11 live: RAG quality port
+
+Branch: `session-11/live` (stacked on `session-11/pre-work`, PR #17). PR base: `session-11/pre-work`.
+
+## Objective
+
+Port the reference live session 11 (`../ai-engineering`, `origin/session_11` → `origin/session_11_live`, under
+`estimator/`) into our layout: context augmentation (extractive compress + edge-loaded reorder), a hallucination gate
+(numeric anchor + batched judge), dispersion-based hour ranges for task hours, corpus expansion as a background job with
+stats, the contradictions fixture, and staged/gated generation evals.
+
+## Why
+
+One stacked PR per course session; session 12 builds on the quality layer of the RAG generator.
+
+## Scope and constraints
+
+- Skipped (depend on things we never ported): `estimate_stages` `/verify` and assemble flags, `runtime_config` + config
+  API (toggles become plain settings), auth/rate limit, Rails UI, the reference `0005_session11_hnsw_multi_index`
+  migration (our `0003` and `0005_session10_multi_index` already create HNSW `halfvec` indexes on all three chunk tables),
+  LLM-phrased synthesis reason and LLM compression.
+- Decisions (sensible defaults, no product fork): the gate verdict is surfaced as an optional, additive
+  `hallucination_report` on the RAG response; judge default `openai/gpt-4o-mini` (matches the other small-model
+  settings); corpus expansion writes budgets into `chunks` only (stats read all three tables); `hours_range` added to
+  `TaskHoursEstimate` as nullable (additive contract change).
+- Layering per AGENTS.md: services get provider/settings by constructor injection; LLM only via
+  `StructuredLLMProvider.complete_structured`; retrieval code in `app/embedding_pipeline/`.
+- Billed scripts/evals (contradictions ingest, gated RAGAS runs) never run in tests/CI.
+- `.env.example` is not accessible to agents: new settings are listed for the user.
+
+## TDD
+
+Mode: off. Runner: `pnpm test:api` (`uv run pytest`); pre-commit runs the CI scripts (Node 24 on PATH).
+
+## Tasks
+
+- [x] L1 Settings: gate, augmentation and synthesis flags/thresholds in `config.py`. Route: delegated writer. Folded into the L2 commit (no consumer on its own); evidence: 9 settings added, `uv run pytest` green.
+- [x] L2 Augmentation (`app/services/rag/augmentation.py`) wired between retrieval and context assembly. Route: delegated writer. Evidence: `tests/test_rag_augmentation.py` (7 tests), full suite green; estimator constructor flags default off, DI passes settings. Commit: L2 commit (see git log).
+- [ ] L3 Hallucination gate (`app/services/rag/hallucination.py`, schemas, estimator wiring, `hallucination_report`). Route: delegated writer.
+- [ ] L4 Synthesis: `HourRange` / `hours_range` for dispersed task-hour neighbours. Route: delegated writer.
+- [ ] L5 Corpus index infra: `set_documents_count` on jobs repos, `corpus_stats` on the chunk store. Route: delegated writer.
+- [ ] L6 Corpus expansion service + router (`/embeddings/index/runs`, `/jobs/{id}`, `/stats`). Route: delegated writer.
+- [ ] L7 Contradictions fixture + `scripts/s11/build_contradictions.py`. Route: delegated writer.
+- [ ] L8 Generation eval stages: `--config`, `--gate`, `--monitor`, `--compare`, baseline from our RESULTS.md. Route: delegated writer.
+
+Delegation trigger evidence: mapping needed 4+ files (delegated); each task touches 2+ non-trivial files.
+
+## Acceptance criteria
+
+- Each task: tests pass, `pnpm test:api` green, one Conventional Commit.
+- Gate degrades a line whose hours stray from the cited chunks' anchor and lowers confidence; judge failure falls back to
+  anchor-only.
+- README/AGENTS updated for new endpoints, settings and modules.
+
+## Progress
+
+- Branch created from `session-11/pre-work`. Mapping done.
+
+## Next step
+
+L1.

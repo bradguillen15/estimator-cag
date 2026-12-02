@@ -137,6 +137,6 @@ class CitationReport(BaseModel):
 class RagEstimateResponse(BaseModel):
     estimate: RagEstimate
     prompt_version: str
-    retrieved_chunk_ids: list[int] = Field(description="Ids of the chunks in the model's context, best first.")
+    retrieved_chunk_ids: list[int] = Field(description="Ids of the chunks in the model's context, in the order they appear in the prompt (best first unless augmentation reorders them).")
     context: list[ContextChunkRef]
     citation_report: CitationReport
