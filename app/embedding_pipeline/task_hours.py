@@ -79,6 +79,11 @@ def _consensus(neighbors: list[tuple[int, float]]) -> tuple[int, float, float]:
     return round(weighted_hours), round(reliability, 3), round(dispersion, 3)
 
 
+# Public name of the consensus primitive: the session 12 agent injects it as its ``derive_task_hours`` arithmetic, so the
+# agent decides the search and the numbers stay the same deterministic ones as the per-task path.
+distance_weighted_consensus = _consensus
+
+
 def _usable(hits: list[SearchHit], distance_threshold: float) -> list[SearchHit]:
     """Hits close enough and carrying recorded hours."""
     return [
