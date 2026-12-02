@@ -4,9 +4,9 @@ Every provider returns text and raises ``LLMProviderError`` on any failure (neve
 or an empty string). SDK types never leave the provider's own module.
 """
 
-from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel
 
@@ -115,6 +115,53 @@ def complete_messages_tracked(
     text = provider.complete_messages(messages, metrics=metrics)
     usage.add(metrics)
     return text
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One function call the model asked for (``arguments`` is the raw JSON string, validated by the caller)."""
+
+    call_id: str
+    name: str
+    arguments: str
+
+
+@dataclass
+class ResponsesTurn:
+    """One Responses API round-trip, normalized so SDK types never leave the provider.
+
+    ``reasoning_summary`` is the model's own summary of that turn's reasoning (``None`` when it emitted none),
+    ``text`` the assistant message text (the final answer when there are no tool calls).
+    """
+
+    response_id: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    reasoning_summary: str | None = None
+    text: str = ""
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class ResponsesLLMProvider(Protocol):
+    """Stateful tool-calling turns over a Responses-style API (the agent loop drives them by hand).
+
+    Separate from the other protocols (ISP): only the agent needs ``previous_response_id`` chaining and function
+    calls. ``input`` is a list of Responses input items (a user message on the first turn, ``function_call_output``
+    items afterwards); ``text_format`` asks for a JSON answer validated against that schema (the caller parses
+    ``ResponsesTurn.text``). Raises ``LLMProviderError`` on any failure.
+    """
+
+    async def create_response(
+        self,
+        *,
+        model: str,
+        input: Sequence[dict[str, Any]],
+        instructions: str | None = None,
+        tools: Sequence[dict[str, Any]] | None = None,
+        reasoning_effort: str | None = None,
+        previous_response_id: str | None = None,
+        text_format: type[BaseModel] | None = None,
+    ) -> ResponsesTurn: ...
 
 
 class ModerationProvider(Protocol):
