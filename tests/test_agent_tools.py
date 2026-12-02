@@ -110,6 +110,16 @@ def test_search_filters_by_sector_and_appends_component_type() -> None:
     assert retriever.calls[0]["query"] == "erp (integration)"
 
 
+def test_empty_sector_filter_names_the_sectors_found() -> None:
+    # Regression: a sector absent from the corpus burned one iteration per retry; the observation must tell the model.
+    retriever = FakeRetriever([_hit(1, 120, "finance"), _hit(2, 90, "ecommerce"), _hit(3, 80, "finance")])
+    out = _run(AgentTools(retriever).search_budgets({"query": "tms", "filters": {"sectors": ["logistics"], "component_type": None}}))
+    assert out["count"] == 0
+    assert "logistics" in out["summary"]
+    assert "ecommerce, finance" in out["summary"]
+    assert "without the sector filter" in out["summary"]
+
+
 def test_dispatch_turns_failures_into_error_observations() -> None:
     tools = AgentTools(FakeRetriever([], fail=True))
     assert "Unknown tool" in _run(tools.dispatch("nope", {}))["error"]

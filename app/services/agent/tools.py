@@ -54,7 +54,7 @@ SEARCH_BUDGETS_TOOL: dict[str, Any] = {
                     "sectors": {
                         "type": ["array", "null"],
                         "items": {"type": "string"},
-                        "description": "Keep only these client sectors, e.g. ['logistics'].",
+                        "description": "Keep only these client sectors, e.g. ['finance']. Prefer null: the corpus is small.",
                     },
                     "component_type": {
                         "type": ["string", "null"],
@@ -224,17 +224,25 @@ class AgentTools:
         filters = args.filters
         query = f"{args.query} ({filters.component_type})" if filters and filters.component_type else args.query
         response = await self._retriever.search(query=query, k=self._search_k, mode="vector", rerank=True)
-        items = [_item(hit) for hit in response.results]
+        unfiltered = [_item(hit) for hit in response.results]
+        items = unfiltered
         if filters and filters.sectors:
             wanted = {sector.lower() for sector in filters.sectors}
-            items = [item for item in items if str(item["sector"] or "").lower() in wanted]
+            items = [item for item in unfiltered if str(item["sector"] or "").lower() in wanted]
         hours = [item["estimated_hours"] for item in items if item["estimated_hours"] is not None]
         log.info("agent_tool_search_budgets", results=len(items))
-        summary = (
-            f"{len(items)} historical items for {args.query!r}; hours={hours}"
-            if items
-            else f"no historical items for {args.query!r}"
-        )
+        if items:
+            summary = f"{len(items)} historical items for {args.query!r}; hours={hours}"
+        elif unfiltered:
+            # Tell the model why it is empty, so it drops the filter on the next call instead of rephrasing blindly.
+            found = sorted({str(item["sector"]) for item in unfiltered if item["sector"]})
+            summary = (
+                f"no historical items in sectors {filters.sectors} for {args.query!r}; "  # type: ignore[union-attr]
+                f"{len(unfiltered)} matches exist in sectors: {', '.join(found)}. "
+                "Retry without the sector filter and use them as cross-sector references."
+            )
+        else:
+            summary = f"no historical items for {args.query!r}"
         return {"items": items, "count": len(items), "summary": summary}
 
     async def dispatch(self, name: str, raw_args: dict[str, Any]) -> dict[str, Any]:
