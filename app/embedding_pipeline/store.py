@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, CollectionStats, EmbeddedChunk, SearchHit
 
 # The structural chunker emits one chunk per budget component.
 BUDGET_COMPONENT = "budget_component"
@@ -72,4 +72,8 @@ class ChunkStore(Protocol):
         Terms are OR-ed (a long description would match nothing with AND). ``distance`` is ``None`` on these hits:
         a lexical match has no cosine distance. ``collection`` / ``chunk_types`` behave as in :meth:`search`. A query without searchable terms returns an empty list.
         """
+        ...
+
+    async def corpus_stats(self) -> list[CollectionStats]:
+        """One entry per collection: distinct documents, chunks and whether its HNSW index exists."""
         ...

@@ -138,6 +138,15 @@ class SearchRequest(BaseModel):
     )
 
 
+class CollectionStats(BaseModel):
+    """Size of one chunk collection and whether its vector index exists (``ChunkStore.corpus_stats``)."""
+
+    collection: Collection
+    documents: int = Field(ge=0, description="Distinct documents that own chunks in the collection.")
+    chunks: int = Field(ge=0)
+    hnsw_indexed: bool = Field(description="Whether the collection's HNSW halfvec index exists.")
+
+
 class SearchHit(BaseModel):
     """One ranked chunk. ``chunk_id`` is the database key; the traceable corpus id travels in ``metadata``."""
 

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, CollectionStats, EmbeddedChunk, SearchHit
 from app.embedding_pipeline.store import BUDGET_COMPONENT, DuplicateDocumentError
 
 
@@ -95,6 +95,18 @@ class FakeChunkStore:
                 )
                 scored.append((-overlap, hit.chunk_id, hit))
         return [hit for _, _, hit in sorted(scored, key=lambda item: item[:2])[:k]]
+
+
+    async def corpus_stats(self) -> list[CollectionStats]:
+        return [
+            CollectionStats(
+                collection=collection,
+                documents=sum(1 for d in self.documents if d.collection == collection and d.chunks),
+                chunks=sum(len(d.chunks) for d in self.documents if d.collection == collection),
+                hnsw_indexed=True,
+            )
+            for collection in Collection
+        ]
 
 
 def _cosine_distance(a: list[float], b: list[float]) -> float:

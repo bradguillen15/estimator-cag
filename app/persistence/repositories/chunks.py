@@ -6,12 +6,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import Select, Text, cast, func, literal_column, select
+from sqlalchemy import Select, Text, cast, func, literal_column, select, text
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.embedding_pipeline.schemas import Collection, EmbeddedChunk, SearchHit
+from app.embedding_pipeline.schemas import Collection, CollectionStats, EmbeddedChunk, SearchHit
 from app.embedding_pipeline.store import BUDGET_COMPONENT, DuplicateDocumentError
 from app.persistence.models import (
     EMBEDDING_DIMENSIONS,
@@ -209,3 +209,21 @@ class PostgresChunkStore:
             )
             for row in rows
         ]
+
+    async def corpus_stats(self) -> list[CollectionStats]:
+        """Per collection: distinct documents, chunks and whether ``{table}_embedding_halfvec_idx`` exists."""
+        index_exists = text("SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = :name)")
+        stats: list[CollectionStats] = []
+        async with self._session_factory() as session:
+            for collection, model in _MODEL_BY_COLLECTION.items():
+                chunks = (await session.execute(select(func.count()).select_from(model))).scalar_one()
+                documents = (await session.execute(select(func.count(func.distinct(model.document_id))))).scalar_one()
+                indexed = (
+                    await session.execute(index_exists, {"name": f"{model.__tablename__}_embedding_halfvec_idx"})
+                ).scalar_one()
+                stats.append(
+                    CollectionStats(
+                        collection=collection, documents=int(documents), chunks=int(chunks), hnsw_indexed=bool(indexed)
+                    )
+                )
+        return stats
