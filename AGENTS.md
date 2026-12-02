@@ -162,6 +162,7 @@ app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
+scripts/s11/             # session 11 live: build_contradictions.py loads data/task_corpus_contradictions.json (40h vs 90h, validate by default, `--ingest` is billed and never runs in tests)
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
