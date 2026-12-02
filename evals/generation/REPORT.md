@@ -1,7 +1,7 @@
 # RAG generation quality (RAGAS), session 11
 
-Status: **Results pending: not run yet.** The run is billed and needs a live Postgres with the corpus, so it is executed by
-the user. Nothing in this file is a measured number.
+Status: measured on 2026-12-01, one run (generator `anthropic/claude-sonnet-5-5`, no fallback; judge `gpt-4o-mini`).
+Raw output: [RESULTS.md](RESULTS.md). Generation cost about $0.09 for the five estimates, plus the judge calls.
 
 ## Method
 
@@ -9,9 +9,11 @@ the user. Nothing in this file is a measured number.
   (vector + cross-encoder rerank, `RAG_RETRIEVAL_K` chunks), then the structured LLM call with the versioned prompt
   (`RAG_PROMPT_VERSION`, default `v2`, line-level citations).
 - **Queries**: the five budget queries q1-q5 of `evals/retrieval/golden_set.json` (the same ones the retrieval eval uses).
-- **Ground truth**: the `ground_truth` field of each query. It is derived only from the recorded `estimated_hours` of the
-  query's relevant budgets in `data/budgets_sample.json` (each relevant budget with its recorded total and per-component
-  hours, plus the range of those totals). No figure is invented; `tests/test_retrieval_eval_helpers.py` cross-checks them.
+- **Ground truth**: the `ground_truth` field of each query, phrased as a reference answer (as in the course golden set):
+  "Reference estimate: about N h, grounded mainly in <first relevant budget>", then every relevant budget with its
+  recorded total and per-component hours from `data/budgets_sample.json`. A first version phrased it as a note about the
+  dataset ("Reference derived only from..."); the judge then rated every chunk as not useful for that "answer" and
+  context precision came out 0.0 even with the right budgets retrieved, so it was rewritten with the same figures. No figure is invented; `tests/test_retrieval_eval_helpers.py` cross-checks them.
   It is a reference of what the history says, not an expert estimate of the new project, so context recall and precision
   measure "does the context carry the historical figures", not "is the estimate exactly right".
 - **Per query**: `question` = the query, `answer` = the generated estimate rendered as text (`samples.render_answer`:
@@ -21,7 +23,9 @@ the user. Nothing in this file is a measured number.
   `answer_relevancy` (answer addresses the question; uses embeddings), `context_precision` (relevant chunks ranked first,
   judged against the ground truth), `context_recall` (ground truth covered by the contexts).
 - **Judge**: OpenAI chat model `gpt-4o-mini` (`--judge-model` to change) and `text-embedding-3-small`.
-- **Failure handling**: a metric that errors for a query is reported as `n/a` and excluded from the average.
+- **Failure handling**: a metric that errors for a query is reported as `n/a` and excluded from the average. The judge
+  runs with `max_tokens=4096`: with the default budget, faithfulness statement extraction on a line-itemised estimate
+  was cut off (`IncompleteOutputException`).
 
 ## Run
 
@@ -35,18 +39,23 @@ Needs `OPENAI_API_KEY`, the `LLM_MODELS` keys and Postgres with the budgets inge
 
 ## Results
 
-Results pending: not run yet.
-
 | query | faithfulness | answer_relevancy | context_precision | context_recall |
 |---|---|---|---|---|
-| q1 | pending | pending | pending | pending |
-| q2 | pending | pending | pending | pending |
-| q3 | pending | pending | pending | pending |
-| q4 | pending | pending | pending | pending |
-| q5 | pending | pending | pending | pending |
-| **average** | pending | pending | pending | pending |
+| q1 | 0.577 | 0.519 | 1.000 | 0.500 |
+| q2 | 0.667 | 0.563 | 1.000 | 1.000 |
+| q3 | 0.200 | 0.077 | 1.000 | 1.000 |
+| q4 | 0.792 | 0.570 | 1.000 | 1.000 |
+| q5 | 0.448 | 0.425 | 1.000 | 1.000 |
+| **average** | 0.537 | 0.431 | 1.000 | 0.900 |
 
-## Note (2-3 sentences, to be written after the run)
+Citation check on the same run: 0 dangling citations; 16 grounded and 9 insufficient lines out of 25.
 
-_Placeholder: describe which metric is weakest, the likely cause, and the next change to try, using the measured numbers
-only._
+## Note
+
+Retrieval is not the bottleneck: context precision is 1.0 on every query and recall 0.90 (only q1 misses, consistent with the
+marketplace budget BUD-2024-006 not being retrieved), so the weak side is generation, with faithfulness at 0.54 and answer
+relevancy at 0.43. The low faithfulness is largely by design: the judged answer includes the ungrounded lines ("no
+historical data"), their rationale and the assumptions, which by construction are not in the context, and q3 (0.20) is
+the query with the most of them (3 of 6 lines). The next change to try is to score faithfulness on the grounded lines
+only, and to make the summary restate the scope of the request, since answer relevancy penalises an answer that is mostly
+hour figures.

@@ -24,6 +24,8 @@ from evals.generation.samples import METRICS, build_row, format_table, load_quer
 RESULTS_PATH = Path(__file__).parent / "RESULTS.md"
 DEFAULT_JUDGE_MODEL = "gpt-4o-mini"
 EMBEDDING_MODEL = "text-embedding-3-small"
+# Faithfulness extracts one statement per claim; a line-itemised estimate overflows the default completion budget.
+JUDGE_MAX_TOKENS = 4096
 
 
 class _RecordingRetriever:
@@ -77,7 +79,7 @@ async def score_rows(rows: list[dict[str, Any]], judge_model: str) -> list[dict[
     from app.config import settings
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
-    llm = llm_factory(judge_model, client=client)
+    llm = llm_factory(judge_model, client=client, max_tokens=JUDGE_MAX_TOKENS)
     embeddings = embedding_factory("openai", model=EMBEDDING_MODEL, client=client)
     faithfulness = Faithfulness(llm=llm)
     relevancy = AnswerRelevancy(llm=llm, embeddings=embeddings)

@@ -58,7 +58,8 @@ the CI scripts (Node 24 on PATH).
 - E2 done (writer, 0370c16).
 - E3 done (writer, 47eb351).
 - E4 done (writer). RAGAS run pending (user): `uv run python -m evals.generation.ragas_run`, then fill the note in evals/generation/REPORT.md.
+- RAGAS run on 2026-12-01 (5 queries, generator claude-sonnet-5-5, judge gpt-4o-mini): faithfulness 0.537, answer_relevancy 0.431, context_precision 1.000, context_recall 0.900 (evals/generation/REPORT.md). Fixes found by the run: LiteLLM >=1.112 (1.83 forced tool_choice for Anthropic structured output, rejected by sonnet-5-5, so every call fell back), judge max_tokens 4096, ground_truth rephrased as a reference answer (meta phrasing gave context_precision 0.0).
 
 ## Next step
 
-User runs the RAGAS eval and writes the 2-3 sentence note; add the new settings (none besides RAG_PROMPT_VERSION=v2) to `.env.example`; then PR.
+session-11/live port.
