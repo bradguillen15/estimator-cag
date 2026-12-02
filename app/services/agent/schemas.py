@@ -157,7 +157,9 @@ class AgentTaskDerivation(BaseModel):
     task: str
     estimated_hours: int | None = Field(default=None, ge=0)
     reliability: float | None = Field(default=None, ge=0.0, le=1.0)
+    dispersion: float | None = Field(default=None, ge=0.0)
     has_match: bool = False
+    neighbors: list[DeriveTaskHoursNeighbor] = Field(default_factory=list, description="The analogs the agent passed.")
 
 
 HoursStopReason = Literal["completed", "max_iterations"]

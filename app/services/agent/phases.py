@@ -190,10 +190,13 @@ def _collect_derivations(
         if "error" in result:
             continue
         key = (str(result.get("module", "")), str(result.get("task", "")))
+        args = json.loads(call.arguments)  # valid: the dispatch above succeeded on it
         derivations[key] = AgentTaskDerivation(
             module=key[0],
             task=key[1],
             estimated_hours=result.get("estimated_hours"),
             reliability=result.get("reliability"),
+            dispersion=result.get("dispersion"),
             has_match=bool(result.get("has_match", False)),
+            neighbors=args.get("neighbors", []),
         )

@@ -6,20 +6,21 @@ from functools import lru_cache
 from typing import Annotated
 
 import structlog
-from fastapi import Depends, File, Form, Query, UploadFile
+from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
 from openai import OpenAI
 from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
 from app.embedding_pipeline.advanced_pipeline import AdvancedRetriever, StageConfig
+from app.embedding_pipeline.agent_retrieval import HistoricalTaskSearcher
 from app.embedding_pipeline.chunker import JSONStructuralChunker
 from app.embedding_pipeline.embedder import OpenAIEmbedder
 from app.embedding_pipeline.index_service import CorpusIndexService
 from app.embedding_pipeline.ingest_service import EmbeddingIngestService
 from app.embedding_pipeline.reranker import CrossEncoderReranker
 from app.embedding_pipeline.retriever import SemanticRetriever
-from app.embedding_pipeline.task_hours import TaskHoursEstimator
+from app.embedding_pipeline.task_hours import TaskHoursEstimator, distance_weighted_consensus
 from app.exceptions import UnknownPromptVersionError
 from app.persistence.database import (
     build_async_engine,
@@ -31,6 +32,7 @@ from app.persistence.repositories.chunks import PostgresChunkStore
 from app.persistence.repositories.jobs import sql_jobs_scope
 from app.persistence.repositories.mappings import PostgresMappingStore
 from app.prompts.loader import PROMPT_VERSION, available_prompt_versions
+from app.schemas.agent_estimation import AgentHoursRequest, AgentStructureRequest
 from app.schemas.rag_estimation import RagEstimateRequest
 from app.schemas.estimations import Audience, DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.attachments import MAX_ATTACHMENT_BYTES, Attachment, check_attachment_count
@@ -47,7 +49,9 @@ from app.services.ingestion.parsers import ParserRegistry, default_registry
 from app.services.ingestion.pii import ConsistentPseudonymizer, build_analyzer
 from app.services.history_compression import HistoryCompressor
 from app.services.agent.loop import EstimationAgent
-from app.services.agent.tools import AgentTools
+from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
+from app.services.agent.tools import AgentTools, TaskHoursTools
+from app.services.agent.wizard import AgentWizardService
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import (
@@ -206,6 +210,42 @@ def get_estimation_agent() -> EstimationAgent | None:
     )
 
 
+def require_agent_endpoint() -> None:
+    """Gate of ``/estimate/agent/*``: a billed gpt-5 loop with no auth here, so it answers 404 unless ``AGENT_ENDPOINT_ENABLED``."""
+    if not settings.agent_endpoint_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def get_agent_wizard_service() -> AgentWizardService | None:
+    """Wizard agent use cases: Responses provider + deterministic baseline + historical-task search.
+
+    ``None`` without an OpenAI key (no embeddings, no Responses API); a bad ``AGENT_MODEL`` raises ``ValueError``.
+    """
+    baseline = get_task_hours_estimator()
+    embedder = get_openai_embedder()
+    if baseline is None or embedder is None:
+        return None
+    provider = get_responses_provider(settings)
+    search = HistoricalTaskSearcher(
+        embedder=embedder,
+        store=get_chunk_store(),
+        top_k=settings.agent_search_k,
+        distance_threshold=settings.agent_search_distance_threshold,
+    )
+    return AgentWizardService(
+        structure_agent=StructureAgent(provider, model=settings.agent_model, reasoning_effort=settings.agent_reasoning_effort),
+        recovery_agent=HoursRecoveryAgent(
+            provider,
+            TaskHoursTools(search, distance_weighted_consensus),
+            model=settings.agent_model,
+            reasoning_effort=settings.agent_reasoning_effort,
+            max_iterations=settings.agent_max_iterations,
+        ),
+        baseline=baseline,
+        min_reliability=settings.agent_recovery_min_reliability,
+    )
+
+
 def get_task_hours_estimator() -> TaskHoursEstimator | None:
     """Task-level hours estimator; ``None`` without an OpenAI key (the router maps it to a 500)."""
     embedder = get_openai_embedder()
@@ -319,6 +359,42 @@ def _get_input_guardrails() -> InputGuardrails:
 def get_safe_rag_request(body: RagEstimateRequest) -> RagEstimateRequest:
     """The RAG request after the input guardrails (rejection = HTTP 400 before the handler runs)."""
     return body.model_copy(update={"description": _get_input_guardrails().check(body.description)})
+
+
+def _guard_persona(persona: str | None) -> str | None:
+    return _get_input_guardrails().check(persona) if persona and persona.strip() else persona
+
+
+def get_safe_agent_structure_request(body: AgentStructureRequest) -> AgentStructureRequest:
+    """The structure request after the input guardrails on the brief and the persona (rejection = HTTP 400)."""
+    guardrails = _get_input_guardrails()
+    return body.model_copy(update={"description": guardrails.check(body.description), "persona": _guard_persona(body.persona)})
+
+
+def get_safe_agent_hours_request(body: AgentHoursRequest) -> AgentHoursRequest:
+    """The hours request after the input guardrails on the persona and every module/task text (rejection = HTTP 400).
+
+    Those texts reach the agent's prompt, so an instruction hidden in a task description is rejected like in a brief.
+    """
+    guardrails = _get_input_guardrails()
+    modules = [
+        module.model_copy(
+            update={
+                "name": guardrails.check(module.name),
+                "tasks": [
+                    task.model_copy(
+                        update={
+                            "name": guardrails.check(task.name),
+                            "description": guardrails.check(task.description) if task.description else task.description,
+                        }
+                    )
+                    for task in module.tasks
+                ],
+            }
+        )
+        for module in body.modules
+    ]
+    return body.model_copy(update={"modules": modules, "persona": _guard_persona(body.persona)})
 
 
 def get_safe_session_request(

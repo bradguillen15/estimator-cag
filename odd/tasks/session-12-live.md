@@ -49,8 +49,8 @@ Mode: off (project config). Runner: `uv run pytest` (`pnpm test:api`); pre-commi
 ## Tasks
 
 - [x] L1 Hours tools: `derive_task_hours` + `search_historical_tasks` tools, schemas, `HistoricalTaskSearcher`, public consensus alias, settings. Route: delegated writer. Evidence: `tests/test_agent_hours_tools.py` (7 tests), full suite green. Commit: b22fe3a.
-- [x] L2 Phase agents: structure turn + hours recovery loop, prompts and loader, shared tool-call execution. Route: delegated writer. Evidence: `tests/test_agent_phases.py` (7 tests), full suite green; `EstimationAgent` now delegates to the shared `run_tool_calls` (its 7 loop tests unchanged). Commit: pending.
-- [ ] L3 Wizard service (hybrid) + API schemas + router + gate + guardrails + DI + main. Route: delegated writer.
+- [x] L2 Phase agents: structure turn + hours recovery loop, prompts and loader, shared tool-call execution. Route: delegated writer. Evidence: `tests/test_agent_phases.py` (7 tests), full suite green; `EstimationAgent` now delegates to the shared `run_tool_calls` (its 7 loop tests unchanged). Commit: d5cf225.
+- [x] L3 Wizard service (hybrid) + API schemas + router + gate + guardrails + DI + main. Route: delegated writer. Evidence: `tests/test_agent_wizard.py` (12 tests: merge only grounded tasks, agent never invoked when nothing flagged, 404 gate even with invalid body, 400 injection on brief/persona/task text, 502/500 mapping, DI wiring), full suite green. Recovered rows also take the agent's own neighbours and dispersion (stale baseline range dropped). Commit: pending.
 - [ ] L4 Runner wizard mode + Meridiano transcript. Route: delegated writer.
 - [ ] L5 Docs (README, AGENTS) and commit hashes. Route: inline.
 
