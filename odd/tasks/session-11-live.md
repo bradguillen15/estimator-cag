@@ -37,7 +37,7 @@ Mode: off. Runner: `pnpm test:api` (`uv run pytest`); pre-commit runs the CI scr
 - [x] L1 Settings: gate, augmentation and synthesis flags/thresholds in `config.py`. Route: delegated writer. Folded into the L2 commit (no consumer on its own); evidence: 9 settings added, `uv run pytest` green.
 - [x] L2 Augmentation (`app/services/rag/augmentation.py`) wired between retrieval and context assembly. Route: delegated writer. Evidence: `tests/test_rag_augmentation.py` (7 tests), full suite green; estimator constructor flags default off, DI passes settings. Commit: L2 commit (see git log).
 - [x] L3 Hallucination gate (`app/services/rag/hallucination.py`, schemas, estimator wiring, `hallucination_report`). Route: delegated writer. Evidence: `tests/test_rag_hallucination.py` (10 tests), full suite green. Verdicts keyed by `line_index` (component names can repeat); `HallucinationReport.judge_used` added. Commit: see git log (after 383dbb1).
-- [ ] L4 Synthesis: `HourRange` / `hours_range` for dispersed task-hour neighbours. Route: delegated writer.
+- [x] L4 Synthesis: `HourRange` / `hours_range` for dispersed task-hour neighbours. Route: delegated writer. Evidence: `tests/test_task_hours_synthesis.py` (4 tests), suite green; `_consensus` dispersion is the same coefficient of variation as the reference. Commit: see git log.
 - [ ] L5 Corpus index infra: `set_documents_count` on jobs repos, `corpus_stats` on the chunk store. Route: delegated writer.
 - [ ] L6 Corpus expansion service + router (`/embeddings/index/runs`, `/jobs/{id}`, `/stats`). Route: delegated writer.
 - [ ] L7 Contradictions fixture + `scripts/s11/build_contradictions.py`. Route: delegated writer.

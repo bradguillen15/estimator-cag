@@ -248,6 +248,14 @@ class TaskNeighbor(BaseModel):
     distance: float = Field(description="Cosine distance to the query task (lower = closer).")
 
 
+class HourRange(BaseModel):
+    """Honest-uncertainty range for a task whose historical neighbours disagree (the point estimate is kept)."""
+
+    low: int = Field(ge=0, description="Lowest neighbour hours.")
+    high: int = Field(ge=0, description="Highest neighbour hours.")
+    reason: str = Field(description="Why the range exists (which sources disagree).")
+
+
 class TaskHoursEstimate(BaseModel):
     """Hours derived for one task from the historical task corpus.
 
@@ -266,6 +274,9 @@ class TaskHoursEstimate(BaseModel):
         default=None, ge=0.0, description="Spread of neighbour hours (coefficient of variation); higher = less agreement."
     )
     neighbors: list[TaskNeighbor] = Field(default_factory=list, description="Neighbours behind the consensus.")
+    hours_range: HourRange | None = Field(
+        default=None, description="min..max of the neighbours when their dispersion crosses the contradiction threshold."
+    )
 
 
 class TaskHoursTaskInput(BaseModel):

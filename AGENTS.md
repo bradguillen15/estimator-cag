@@ -53,7 +53,7 @@ are accepted but not applied yet (the store cannot filter on metadata); they are
 `POST /estimate/tasks/hours` (session 10 live, `task_hours.py` + `task_hours_router.py`, no `/api/v1`, no auth) fills in the
 hours of a module → task breakdown: per task, a vector k-NN over the `historical_task` chunks (`TASK_HOURS_TOP_K=5`),
 neighbours beyond `TASK_HOURS_DISTANCE_THRESHOLD=0.45` dropped, the rest combined by an inverse-distance weighted consensus
-(`_consensus`) with a reliability score; no neighbour left means `has_match=false` and no hours. The corpus is generated offline
+(`_consensus`) with a reliability score; no neighbour left means `has_match=false` and no hours. With `SYNTHESIS_ENABLED`, neighbours whose dispersion exceeds `SYNTHESIS_CONTRADICTION_THRESHOLD` also yield a nullable `hours_range` (min..max + templated reason, `embedding_pipeline/synthesis.py`); the point hours stay. The corpus is generated offline
 and deterministically by `scripts/s10/build_task_corpus.py` (`data/task_corpus.json`; `--ingest` is billed and never runs in
 tests). `BudgetComponent.module` is optional and, when set, shows up in the chunk text and metadata.
 

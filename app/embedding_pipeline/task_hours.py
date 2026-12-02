@@ -31,6 +31,7 @@ from app.embedding_pipeline.schemas import (
     TaskNeighbor,
 )
 from app.embedding_pipeline.store import ChunkStore
+from app.embedding_pipeline.synthesis import synthesize_range
 
 log = structlog.get_logger()
 
@@ -97,6 +98,8 @@ class TaskHoursEstimator:
     store: ChunkStore
     top_k: int = 5
     distance_threshold: float = 0.45
+    synthesis_enabled: bool = False
+    contradiction_threshold: float = 0.35
 
     async def estimate_one(self, module: str, name: str, description: str | None) -> TaskHoursEstimate:
         text = compose_task_search_text(module, name, description)
@@ -124,6 +127,11 @@ class TaskHoursEstimator:
             has_match=True,
             dispersion=dispersion,
             neighbors=neighbors,
+            hours_range=(
+                synthesize_range(neighbors, dispersion, threshold=self.contradiction_threshold)
+                if self.synthesis_enabled
+                else None
+            ),
         )
 
     async def estimate_all(self, modules: list[TaskHoursModuleInput]) -> TaskHoursResult:

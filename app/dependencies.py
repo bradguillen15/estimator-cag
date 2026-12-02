@@ -182,6 +182,8 @@ def get_task_hours_estimator() -> TaskHoursEstimator | None:
         store=get_chunk_store(),
         top_k=settings.task_hours_top_k,
         distance_threshold=settings.task_hours_distance_threshold,
+        synthesis_enabled=settings.synthesis_enabled,
+        contradiction_threshold=settings.synthesis_contradiction_threshold,
     )
 
 
