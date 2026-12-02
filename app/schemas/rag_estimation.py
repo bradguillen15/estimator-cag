@@ -134,9 +134,60 @@ class CitationReport(BaseModel):
     dangling_citations: list[DanglingCitation] = Field(description="Which lines and which chunk ids dangle.")
 
 
+class LineVerdict(BaseModel):
+    """Strict-judge verdict for one line. Sent to the provider as a strict schema, so every field is required."""
+
+    line_index: int = Field(description="Zero-based position of the line, echoed from the request.")
+    component: str = Field(description="The line's component name, echoed from the request.")
+    entailed: bool = Field(description="True only when the cited evidence supports the line's hours and scope.")
+    reason: str = Field(description="One-sentence justification for the verdict.")
+
+
+class JudgePanel(BaseModel):
+    """The batched judge answer: one verdict per audited line."""
+
+    verdicts: list[LineVerdict] = Field(description="One verdict per audited line.")
+
+
+LineGateStatus = Literal["grounded", "degraded", "insufficient"]
+
+
+class LineGate(BaseModel):
+    """Graded semantic-gate result for one line."""
+
+    line_index: int
+    component: str
+    status: LineGateStatus = Field(
+        description="grounded = anchor and judge accept the line; degraded = a grounded line whose hours the cited "
+        "evidence does not support (numeric anchor miss or judge rejection); insufficient = the line carried no data."
+    )
+    numeric_deviation: float | None = Field(
+        default=None, ge=0.0, description="|line - anchor| / anchor; null when no numeric anchor was available."
+    )
+    reason: str = Field(default="", description="Why the line was degraded (empty otherwise).")
+
+
+class HallucinationReport(BaseModel):
+    """Semantic gate over the lines of an estimate (``gate_estimate``)."""
+
+    total_lines: int = Field(ge=0)
+    grounded_lines: int = Field(ge=0)
+    degraded_lines: int = Field(ge=0, description="Lines that cite a real source whose hours it does not support.")
+    insufficient_lines: int = Field(ge=0)
+    judge_used: bool = Field(description="False when the judge was skipped or failed (anchor-only verdicts).")
+    lines: list[LineGate] = Field(default_factory=list)
+
+    @property
+    def has_degraded(self) -> bool:
+        return self.degraded_lines > 0
+
+
 class RagEstimateResponse(BaseModel):
     estimate: RagEstimate
     prompt_version: str
-    retrieved_chunk_ids: list[int] = Field(description="Ids of the chunks in the model's context, best first.")
+    retrieved_chunk_ids: list[int] = Field(description="Ids of the chunks in the model's context, in the order they appear in the prompt (best first unless augmentation reorders them).")
     context: list[ContextChunkRef]
     citation_report: CitationReport
+    hallucination_report: HallucinationReport | None = Field(
+        default=None, description="Semantic gate result; null when the gate is disabled or there was nothing to gate."
+    )

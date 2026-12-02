@@ -50,10 +50,15 @@ chunk metadata via the collections registry) → top-k. Every stage is a `StageC
 overridable per request) and the response reports routing, technique, sub-queries and per-stage cardinalities. Hard filters
 are accepted but not applied yet (the store cannot filter on metadata); they are echoed in `ignored_filters`.
 
+Corpus expansion (session 11 live, `index_service.py` + `index_router.py`, no `/api/v1`): `POST /embeddings/index/runs` (202) records a job
+(`JobsRepository`, progress through `set_documents_count`) and a background task runs `CorpusIndexService.expand` over `EmbeddingIngestService.ingest`
+(budgets already indexed are skipped); `GET /embeddings/index/jobs/{id}` polls it and `GET /embeddings/index/stats` reads `ChunkStore.corpus_stats`
+(documents, chunks and HNSW index presence per collection). Budgets go into `chunks` only.
+
 `POST /estimate/tasks/hours` (session 10 live, `task_hours.py` + `task_hours_router.py`, no `/api/v1`, no auth) fills in the
 hours of a module → task breakdown: per task, a vector k-NN over the `historical_task` chunks (`TASK_HOURS_TOP_K=5`),
 neighbours beyond `TASK_HOURS_DISTANCE_THRESHOLD=0.45` dropped, the rest combined by an inverse-distance weighted consensus
-(`_consensus`) with a reliability score; no neighbour left means `has_match=false` and no hours. The corpus is generated offline
+(`_consensus`) with a reliability score; no neighbour left means `has_match=false` and no hours. With `SYNTHESIS_ENABLED`, neighbours whose dispersion exceeds `SYNTHESIS_CONTRADICTION_THRESHOLD` also yield a nullable `hours_range` (min..max + templated reason, `embedding_pipeline/synthesis.py`); the point hours stay. The corpus is generated offline
 and deterministically by `scripts/s10/build_task_corpus.py` (`data/task_corpus.json`; `--ingest` is billed and never runs in
 tests). `BudgetComponent.module` is optional and, when set, shows up in the chunk text and metadata.
 
@@ -61,6 +66,9 @@ tests). `BudgetComponent.module` is optional and, when set, shows up in the chun
 `/estimate`: input guardrails (`get_safe_rag_request`) → `RagEstimationService` → retrieval (config C: vector + rerank, cut at
 `RAG_RETRIEVAL_K`) → `context_assembler` (each chunk in a `<source chunk_id document_id budget_id>` element; the ids given to the
 model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
+Between retrieval and assembly, `services/rag/augmentation.py` (flags `AUGMENTATION_*`) compresses each chunk to its figure/id lines and edge-loads the order (ids preserved, so citations still verify).
+After generation, `services/rag/hallucination.py` (`HALLUCINATION_GATE_ENABLED`) grades each grounded line against the hours its cited chunks record (numeric anchor, `HALLUCINATION_NUMERIC_TOLERANCE`)
+plus one batched strict judge call (`HALLUCINATION_JUDGE_MODEL`; a judge failure falls back to anchor-only); any degraded line lowers confidence to `low` and the verdict is the optional `hallucination_report` of the response.
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
 Prompt v2 (default) forces line-level citations: each line item carries `grounded` and `sources` (`chunk_id`, `document_id`,
 verbatim `evidence`); a component without support is `grounded=false`, hours null, no sources (never invented hours), enforced
@@ -144,16 +152,17 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
-    ├── rag/                    # RAG estimate (session 11): context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
+    ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
 
-app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); see §7 #12
+app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
+scripts/s11/             # session 11 live: build_contradictions.py loads data/task_corpus_contradictions.json (40h vs 90h, validate by default, `--ingest` is billed and never runs in tests)
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
@@ -161,7 +170,7 @@ scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tool
 tests/                   # pytest: prompts, schemas, provider (patched litellm.completion), service, routes
 
 evals/                   # Dev tool: golden_dataset.json, dataset.py, metrics.py, run.py (`pnpm evals`). May import app.*; app/ never imports evals
-evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), ragas_run.py (billed RAGAS run), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
+evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), stages.py (pure: stage configs, regression gate vs baseline.json), ragas_run.py (billed RAGAS run; `--config`, `--gate`, `--monitor`, `--compare`), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
 evals/stress/            # CAG stress-test harness (scenarios, metrics, run.py, REPORT.md); billed LLM calls, never part of pytest/CI
 
 web/src/                 # React UI — talks to the API over HTTP only, never imports Python

@@ -7,7 +7,8 @@ the HTTP responses carry identifiers and metrics, never vectors (session 8).
 
 from __future__ import annotations
 
-from datetime import date
+import uuid
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -138,6 +139,15 @@ class SearchRequest(BaseModel):
     )
 
 
+class CollectionStats(BaseModel):
+    """Size of one chunk collection and whether its vector index exists (``ChunkStore.corpus_stats``)."""
+
+    collection: Collection
+    documents: int = Field(ge=0, description="Distinct documents that own chunks in the collection.")
+    chunks: int = Field(ge=0)
+    hnsw_indexed: bool = Field(description="Whether the collection's HNSW halfvec index exists.")
+
+
 class SearchHit(BaseModel):
     """One ranked chunk. ``chunk_id`` is the database key; the traceable corpus id travels in ``metadata``."""
 
@@ -248,6 +258,14 @@ class TaskNeighbor(BaseModel):
     distance: float = Field(description="Cosine distance to the query task (lower = closer).")
 
 
+class HourRange(BaseModel):
+    """Honest-uncertainty range for a task whose historical neighbours disagree (the point estimate is kept)."""
+
+    low: int = Field(ge=0, description="Lowest neighbour hours.")
+    high: int = Field(ge=0, description="Highest neighbour hours.")
+    reason: str = Field(description="Why the range exists (which sources disagree).")
+
+
 class TaskHoursEstimate(BaseModel):
     """Hours derived for one task from the historical task corpus.
 
@@ -266,6 +284,9 @@ class TaskHoursEstimate(BaseModel):
         default=None, ge=0.0, description="Spread of neighbour hours (coefficient of variation); higher = less agreement."
     )
     neighbors: list[TaskNeighbor] = Field(default_factory=list, description="Neighbours behind the consensus.")
+    hours_range: HourRange | None = Field(
+        default=None, description="min..max of the neighbours when their dispersion crosses the contradiction threshold."
+    )
 
 
 class TaskHoursTaskInput(BaseModel):
@@ -293,3 +314,37 @@ class TaskHoursResult(BaseModel):
 
     tasks: list[TaskHoursEstimate] = Field(default_factory=list)
 
+
+
+# --- Corpus expansion (session 11 live): POST /embeddings/index/runs, GET /embeddings/index/jobs/{id}, /stats ---
+
+IndexJobStatus = Literal["pending", "running", "completed", "failed"]
+
+
+class IndexRunRequest(BaseModel):
+    """A batch of NEW budgets to add to the corpus (``chunks`` collection); ones already present are skipped."""
+
+    documents: list[Budget] = Field(min_length=1, max_length=200)
+    document_type: str = Field(default="historical_budget", min_length=1, max_length=50)
+
+
+class IndexRunResponse(BaseModel):
+    job_id: uuid.UUID
+    documents_total: int
+    status: IndexJobStatus
+
+
+class IndexJobView(BaseModel):
+    """Progress of a corpus-expansion job; ``documents_processed`` counts indexed plus skipped documents."""
+
+    job_id: uuid.UUID
+    status: IndexJobStatus
+    documents_processed: int
+    error_message: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class CorpusStats(BaseModel):
+    collections: list[CollectionStats]
+    total_chunks: int

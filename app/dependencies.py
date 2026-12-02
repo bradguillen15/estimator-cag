@@ -15,6 +15,7 @@ from app.config import settings
 from app.embedding_pipeline.advanced_pipeline import AdvancedRetriever, StageConfig
 from app.embedding_pipeline.chunker import JSONStructuralChunker
 from app.embedding_pipeline.embedder import OpenAIEmbedder
+from app.embedding_pipeline.index_service import CorpusIndexService
 from app.embedding_pipeline.ingest_service import EmbeddingIngestService
 from app.embedding_pipeline.reranker import CrossEncoderReranker
 from app.embedding_pipeline.retriever import SemanticRetriever
@@ -86,6 +87,14 @@ def get_embedding_ingest_service() -> EmbeddingIngestService | None:
     if embedder is None:
         return None
     return EmbeddingIngestService(chunker=get_chunker(), embedder=embedder, store=get_chunk_store())
+
+
+def get_corpus_index_service() -> CorpusIndexService | None:
+    """Corpus expansion (session 11 live). ``None`` without an OpenAI key (the router maps it to a 500)."""
+    ingest = get_embedding_ingest_service()
+    if ingest is None:
+        return None
+    return CorpusIndexService(ingest, store=get_chunk_store(), jobs_scope=get_jobs_scope())
 
 
 @lru_cache
@@ -163,6 +172,12 @@ def get_rag_estimation_service() -> RagEstimationService | None:
         provider=get_llm_provider(settings),
         default_k=settings.rag_retrieval_k,
         prompt_version=settings.rag_prompt_version,
+        augmentation_enabled=settings.augmentation_enabled,
+        augmentation_compress=settings.augmentation_compress,
+        augmentation_reorder=settings.augmentation_reorder,
+        hallucination_gate_enabled=settings.hallucination_gate_enabled,
+        hallucination_judge_model=settings.hallucination_judge_model,
+        hallucination_numeric_tolerance=settings.hallucination_numeric_tolerance,
     )
 
 
@@ -176,6 +191,8 @@ def get_task_hours_estimator() -> TaskHoursEstimator | None:
         store=get_chunk_store(),
         top_k=settings.task_hours_top_k,
         distance_threshold=settings.task_hours_distance_threshold,
+        synthesis_enabled=settings.synthesis_enabled,
+        contradiction_threshold=settings.synthesis_contradiction_threshold,
     )
 
 

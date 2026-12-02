@@ -35,6 +35,10 @@ class JobsRepository(Protocol):
 
     def mark_running(self, job_id: uuid.UUID) -> None: ...
 
+    def set_documents_count(self, job_id: uuid.UUID, count: int) -> None:
+        """Progress counter of a running job (documents processed so far), read by the job status endpoint."""
+        ...
+
     def mark_completed(self, job_id: uuid.UUID, *, documents_count: int) -> None: ...
 
     def mark_failed(self, job_id: uuid.UUID, *, error_message: str) -> None: ...
@@ -66,6 +70,9 @@ class InMemoryJobsRepository:
 
     def mark_running(self, job_id: uuid.UUID) -> None:
         self._update(job_id, status="running")
+
+    def set_documents_count(self, job_id: uuid.UUID, count: int) -> None:
+        self._update(job_id, documents_count=count)
 
     def mark_completed(self, job_id: uuid.UUID, *, documents_count: int) -> None:
         self._update(

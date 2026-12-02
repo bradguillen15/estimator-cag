@@ -12,13 +12,15 @@ from typing import Protocol
 
 import structlog
 
-from app.embedding_pipeline.schemas import SearchResponse
+from app.embedding_pipeline.schemas import SearchHit, SearchResponse
 from app.exceptions import RetrievalError
 from app.prompts.loader import RAG_PROMPT_VERSION, render_rag_prompt
-from app.schemas.rag_estimation import RagEstimate, RagEstimateResponse
+from app.schemas.rag_estimation import HallucinationReport, RagEstimate, RagEstimateResponse
 from app.services.llm.base import StructuredLLMProvider
+from app.services.rag.augmentation import augment_hits
 from app.services.rag.citations import verify_citations
 from app.services.rag.context_assembler import assemble_context
+from app.services.rag.hallucination import gate_estimate
 
 log = structlog.get_logger()
 
@@ -50,11 +52,23 @@ class RagEstimationService:
         provider: StructuredLLMProvider,
         default_k: int = 8,
         prompt_version: str = RAG_PROMPT_VERSION,
+        augmentation_enabled: bool = False,
+        augmentation_compress: bool = True,
+        augmentation_reorder: bool = True,
+        hallucination_gate_enabled: bool = False,
+        hallucination_judge_model: str = "openai/gpt-4o-mini",
+        hallucination_numeric_tolerance: float = 0.5,
     ) -> None:
         self._retriever = retriever
         self._provider = provider
         self._default_k = default_k
         self._prompt_version = prompt_version
+        self._augmentation_enabled = augmentation_enabled
+        self._augmentation_compress = augmentation_compress
+        self._augmentation_reorder = augmentation_reorder
+        self._gate_enabled = hallucination_gate_enabled
+        self._judge_model = hallucination_judge_model
+        self._numeric_tolerance = hallucination_numeric_tolerance
 
     async def estimate(self, description: str, k: int | None = None) -> RagEstimateResponse:
         """``description`` must already have passed the input guardrails. Raises ``RetrievalError`` / ``LLMProviderError``."""
@@ -64,7 +78,11 @@ class RagEstimationService:
             log.error("rag_retrieval_failed", error_type=type(exc).__name__, error=str(exc)[:300])
             raise RetrievalError("No se pudo recuperar el contexto histórico.") from exc
 
-        context = assemble_context(retrieved.results)
+        hits = retrieved.results
+        if self._augmentation_enabled:
+            hits = augment_hits(hits, compress=self._augmentation_compress, reorder=self._augmentation_reorder)
+        context = assemble_context(hits)
+        gate_report: HallucinationReport | None = None
         if not context.chunk_ids:
             log.info("rag_estimate_no_context")
             estimate = insufficient_estimate(_NO_CONTEXT_REASON)
@@ -72,6 +90,8 @@ class RagEstimationService:
             system, user = render_rag_prompt(description, context.block, self._prompt_version)
             estimate = await asyncio.to_thread(self._provider.complete_structured, system, user, RagEstimate)
             estimate = _with_computed_total(estimate)
+            if self._gate_enabled:
+                estimate, gate_report = await self._gate(estimate, hits)
         report = verify_citations(estimate, context.chunk_ids)
         # The request id is bound by the request middleware; it is repeated as an explicit field so the event is
         # self-contained when the context vars are not configured (scripts, tests).
@@ -98,7 +118,30 @@ class RagEstimationService:
             retrieved_chunk_ids=list(context.chunk_ids),
             context=list(context.refs),
             citation_report=report,
+            hallucination_report=gate_report,
         )
+
+    async def _gate(self, estimate: RagEstimate, hits: list[SearchHit]) -> tuple[RagEstimate, HallucinationReport | None]:
+        """Runs the semantic gate; any degraded line lowers a high/medium confidence to ``low``."""
+        if not any(line.grounded for line in estimate.line_items):
+            return estimate, None
+        report = await gate_estimate(
+            estimate,
+            hits,
+            provider=self._provider,
+            judge_model=self._judge_model,
+            tolerance=self._numeric_tolerance,
+        )
+        log.info(
+            "rag_hallucination_gate",
+            lines=report.total_lines,
+            grounded=report.grounded_lines,
+            degraded=report.degraded_lines,
+            judge_used=report.judge_used,
+        )
+        if report.has_degraded and estimate.confidence in ("high", "medium"):
+            estimate = estimate.model_copy(update={"confidence": "low"})
+        return estimate, report
 
 
 def _with_computed_total(estimate: RagEstimate) -> RagEstimate:

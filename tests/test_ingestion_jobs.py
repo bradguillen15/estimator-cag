@@ -52,3 +52,34 @@ def test_list_jobs_most_recent_first_and_limited() -> None:
 def test_satisfies_protocol() -> None:
     repo: JobsRepository = InMemoryJobsRepository()
     assert repo.list_jobs() == []
+
+
+def test_set_documents_count_updates_progress_while_running() -> None:
+    repo = InMemoryJobsRepository()
+    job = repo.create("index")
+    repo.mark_running(job.job_id)
+    repo.set_documents_count(job.job_id, 3)
+    running = repo.get(job.job_id)
+    assert running is not None and running.status == "running" and running.documents_count == 3
+    repo.set_documents_count(uuid.uuid4(), 9)  # unknown job: ignored
+
+
+def test_sql_repository_set_documents_count_writes_the_counter() -> None:
+    from app.persistence.repositories.jobs import SqlJobsRepository
+
+    class _Row:
+        documents_count = 0
+
+    class _Session:
+        def __init__(self) -> None:
+            self.row, self.commits = _Row(), 0
+
+        def get(self, _model: object, _job_id: object) -> _Row:
+            return self.row
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    session = _Session()
+    SqlJobsRepository(session).set_documents_count(uuid.uuid4(), 5)  # type: ignore[arg-type]
+    assert session.row.documents_count == 5 and session.commits == 1

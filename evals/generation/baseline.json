@@ -1,0 +1,10 @@
+{
+  "source": "evals/generation/RESULTS.md, REPORT.md (session 11 pre-work run: prompt v2, k=8, judge gpt-4o-mini, no quality stages)",
+  "regression_tolerance": 0.05,
+  "metrics": {
+    "faithfulness": 0.537,
+    "answer_relevancy": 0.431,
+    "context_precision": 1.0,
+    "context_recall": 0.9
+  }
+}
