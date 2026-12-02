@@ -50,6 +50,11 @@ chunk metadata via the collections registry) → top-k. Every stage is a `StageC
 overridable per request) and the response reports routing, technique, sub-queries and per-stage cardinalities. Hard filters
 are accepted but not applied yet (the store cannot filter on metadata); they are echoed in `ignored_filters`.
 
+Corpus expansion (session 11 live, `index_service.py` + `index_router.py`, no `/api/v1`): `POST /embeddings/index/runs` (202) records a job
+(`JobsRepository`, progress through `set_documents_count`) and a background task runs `CorpusIndexService.expand` over `EmbeddingIngestService.ingest`
+(budgets already indexed are skipped); `GET /embeddings/index/jobs/{id}` polls it and `GET /embeddings/index/stats` reads `ChunkStore.corpus_stats`
+(documents, chunks and HNSW index presence per collection). Budgets go into `chunks` only.
+
 `POST /estimate/tasks/hours` (session 10 live, `task_hours.py` + `task_hours_router.py`, no `/api/v1`, no auth) fills in the
 hours of a module → task breakdown: per task, a vector k-NN over the `historical_task` chunks (`TASK_HOURS_TOP_K=5`),
 neighbours beyond `TASK_HOURS_DISTANCE_THRESHOLD=0.45` dropped, the rest combined by an inverse-distance weighted consensus
@@ -152,7 +157,7 @@ app/
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
     └── llm/                    # base.py (Protocols) · litellm.py / moderation.py / embeddings.py (the only users of the LLM SDK) · factory.py
 
-app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); see §7 #12
+app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)

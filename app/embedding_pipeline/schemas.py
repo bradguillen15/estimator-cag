@@ -7,7 +7,8 @@ the HTTP responses carry identifiers and metrics, never vectors (session 8).
 
 from __future__ import annotations
 
-from datetime import date
+import uuid
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -313,3 +314,37 @@ class TaskHoursResult(BaseModel):
 
     tasks: list[TaskHoursEstimate] = Field(default_factory=list)
 
+
+
+# --- Corpus expansion (session 11 live): POST /embeddings/index/runs, GET /embeddings/index/jobs/{id}, /stats ---
+
+IndexJobStatus = Literal["pending", "running", "completed", "failed"]
+
+
+class IndexRunRequest(BaseModel):
+    """A batch of NEW budgets to add to the corpus (``chunks`` collection); ones already present are skipped."""
+
+    documents: list[Budget] = Field(min_length=1, max_length=200)
+    document_type: str = Field(default="historical_budget", min_length=1, max_length=50)
+
+
+class IndexRunResponse(BaseModel):
+    job_id: uuid.UUID
+    documents_total: int
+    status: IndexJobStatus
+
+
+class IndexJobView(BaseModel):
+    """Progress of a corpus-expansion job; ``documents_processed`` counts indexed plus skipped documents."""
+
+    job_id: uuid.UUID
+    status: IndexJobStatus
+    documents_processed: int
+    error_message: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class CorpusStats(BaseModel):
+    collections: list[CollectionStats]
+    total_chunks: int
