@@ -35,6 +35,7 @@ from app.prompts.loader import PROMPT_VERSION, available_prompt_versions
 from app.schemas.agent_estimation import AgentHoursRequest, AgentStructureRequest
 from app.schemas.graph_estimation import GraphEstimateRequest
 from app.schemas.rag_estimation import RagEstimateRequest
+from app.schemas.supervisor_estimation import SupervisorEstimateRequest
 from app.schemas.estimations import Audience, DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.attachments import MAX_ATTACHMENT_BYTES, Attachment, check_attachment_count
 from app.services.cache.factory import get_response_cache
@@ -55,6 +56,7 @@ from app.services.agent.tools import AgentTools, TaskHoursTools
 from app.services.agent.wizard import AgentWizardService
 from app.services.graph.agents.proposal import ProposalBuilder, build_proposal
 from app.services.graph.deps import GraphDeps
+from app.services.graph.supervisor.deps import SupervisorDeps
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import (
@@ -249,6 +251,34 @@ def get_graph_deps() -> GraphDeps | None:
     )
 
 
+def require_supervisor_endpoint() -> None:
+    """Gate of ``/estimate/supervisor``: billed LLM calls with no auth here, so it answers 404 unless ``SUPERVISOR_ENDPOINT_ENABLED``."""
+    if not settings.supervisor_endpoint_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def get_supervisor_deps() -> SupervisorDeps | None:
+    """Collaborators of the supervisor graph: the structured LLM provider and the session 12 ``AgentTools`` over the RAG
+    retriever. ``None`` without an OpenAI key (no embeddings), so the graph is not built."""
+    retriever = get_rag_retriever()
+    if retriever is None:
+        return None
+    return SupervisorDeps(
+        provider=get_llm_provider(settings),
+        tools=AgentTools(retriever, search_k=settings.agent_search_k),
+        router_model=settings.supervisor_router_model,
+        extraction_model=settings.supervisor_extraction_model,
+        max_steps=settings.supervisor_max_steps,
+        confidence_threshold=settings.supervisor_confidence_threshold,
+        min_grounded_ratio=settings.supervisor_min_grounded_ratio,
+        privilege_strict=settings.supervisor_privilege_strict,
+        audit_args_preview_chars=settings.supervisor_audit_args_preview_chars,
+        retry_max_attempts=settings.graph_retry_max_attempts,
+        retry_initial_interval=settings.graph_retry_initial_interval,
+        node_timeout_seconds=settings.graph_node_timeout_seconds,
+    )
+
+
 def get_proposal_builder() -> ProposalBuilder:
     """The stateless proposal writer of ``POST /estimate/graph/{id}/proposal``: the graph's ``build_proposal`` with the
     configured provider and model bound (no OpenAI key needed: it is one structured call through LiteLLM)."""
@@ -421,6 +451,11 @@ def _guard_persona(persona: str | None) -> str | None:
 
 def get_safe_graph_request(body: GraphEstimateRequest) -> GraphEstimateRequest:
     """The graph request after the input guardrails on the transcript (rejection = HTTP 400)."""
+    return body.model_copy(update={"transcript": _get_input_guardrails().check(body.transcript)})
+
+
+def get_safe_supervisor_request(body: SupervisorEstimateRequest) -> SupervisorEstimateRequest:
+    """The supervisor request after the input guardrails on the transcript (rejection = HTTP 400)."""
     return body.model_copy(update={"transcript": _get_input_guardrails().check(body.transcript)})
 
 

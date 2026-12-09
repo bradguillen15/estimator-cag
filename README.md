@@ -526,6 +526,68 @@ uv run python scripts/s13/run_graph.py --memory --auto-approve --proposal       
 LOGFIRE_TOKEN=... uv run python scripts/s13/run_graph.py --auto-approve           # Postgres checkpointer + exported trace
 ```
 
+## Supervisor graph (session 14 pre-work)
+
+A second, independent graph (`app/services/graph/supervisor/`) hand-built with `StateGraph` + `Command`: a **supervisor** LLM
+decides which of four specialised agents acts next, each agent can only reach its own tool, and a **human review gate**
+pauses the run when the estimate is not reliable. The S13 graph and its endpoints are untouched.
+
+```
+START -> supervisor --Command(goto)--> requirements_extractor | budget_searcher | estimate_generator | coherence_validator
+          ^                                (each agent has a static edge back to the supervisor)
+          \-- "finish" --> human_review_gate --> END   (interrupt() when a review signal fires)
+```
+
+| Agent | Tool (least privilege) | What it does |
+|---|---|---|
+| `supervisor` | none | Picks the next agent from a compact state digest (`SupervisorDecision`). |
+| `requirements_extractor` | none | Two structured LLM calls: requirements, then components. |
+| `budget_searcher` | `search_budgets` | One historical search per component. |
+| `estimate_generator` | `calculate_estimate` | Deterministic hours (median reference + 15% contingency); no LLM, hours never come from model text. |
+| `coherence_validator` | `validate_estimate` | Guardrails plus a deterministic confidence score; writes facts, never the verdict. |
+
+**The model routes, but fenced.** Step budget (`SUPERVISOR_MAX_STEPS`, then it finishes), a legality guard (inputs must exist and
+an agent that already acted, even with an empty result, is never re-dispatched) and a deterministic fallback ladder when the
+model fails or proposes something illegal. Every decision is a row of `routing_history` (step, agent, reason, source
+`llm`/`fallback`/`limit`), a `supervisor_route` log event and a Logfire span.
+
+**Least privilege + audit.** Every tool call goes through `guarded_dispatch`: a call outside the agent's allowlist is never
+executed, is logged at error level (`agent_privilege_denied`) and recorded as a `denied` contribution (with
+`SUPERVISOR_PRIVILEGE_STRICT=true` it raises `PrivilegeViolation`). Every action emits an `agent_action` event and an
+`agent_contributions` row (agent, tool, sha256 args digest, outcome, duration), so a run is reconstructible from the state or the log.
+
+**Review gate.** The gate pauses (`interrupt()`) when the confidence is below `SUPERVISOR_CONFIDENCE_THRESHOLD`, an estimate is
+outside its historical range, or fewer than `SUPERVISOR_MIN_GROUNDED_RATIO` of the components have a precedent; otherwise the run
+completes unattended. Resume with `approve`, `adjust` (overrides merged, total recomputed) or `reject`.
+
+| Endpoint | |
+|---|---|
+| `POST /api/v1/estimate/supervisor` | `{transcript, estimation_id?}` -> `SupervisorRunState`: `completed`, or `paused` with `status: "awaiting_human_review"` (derived, never stored) and `pending_review`. |
+| `POST /api/v1/estimate/supervisor/{id}/resume` | `{decision: approve\|adjust\|reject, estimate_overrides?, note?}` -> the final state. 409 when not paused, 404 for an unknown id. |
+| `GET /api/v1/estimate/supervisor/{id}/state` | The current snapshot (routing history, audit trail, privilege violations). 404 for an unknown id. |
+
+**Off by default**: `SUPERVISOR_ENDPOINT_ENABLED=false` answers 404 on every route (billed LLM calls, no auth). Guardrails on the
+transcript (400), 503 when the graph could not be built. Both graphs share ONE checkpointer, opened when either flag is on;
+the supervisor's thread ids are `s14:<estimation_id>`. Retries and timeouts reuse the `GRAPH_*` settings.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SUPERVISOR_ENDPOINT_ENABLED` | `false` | Gates the endpoints. |
+| `SUPERVISOR_ROUTER_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the supervisor's routing call. |
+| `SUPERVISOR_EXTRACTION_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the extractor's two calls. |
+| `SUPERVISOR_MAX_STEPS` | `8` | Supervisor decisions before it is forced to finish. |
+| `SUPERVISOR_CONFIDENCE_THRESHOLD` | `0.6` | Confidence under which the gate pauses. |
+| `SUPERVISOR_MIN_GROUNDED_RATIO` | `0.5` | Fraction of components with a precedent under which the gate pauses. |
+| `SUPERVISOR_PRIVILEGE_STRICT` | `false` | Raise on a privilege violation instead of denying and recording it. |
+| `SUPERVISOR_AUDIT_ARGS_PREVIEW_CHARS` | `200` | Length of the args preview in the audit log. |
+
+```bash
+# BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. data/transcripts has an edge case (pauses) and a happy path.
+uv run python scripts/s14/run_supervisor.py --memory                                   # edge case: stops at the gate
+uv run python scripts/s14/run_supervisor.py data/transcripts/sample_transcript_happy_path.txt --memory
+uv run python scripts/s14/run_supervisor.py --memory --decision approve --note "ok"   # plays the human at the gate
+```
+
 ## Project structure
 
 ```
@@ -535,7 +597,7 @@ data/           # ingestion catalog, seed files and budgets_sample.json (embeddi
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
 evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
-scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed)
+scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed), s14/ (supervisor runner, billed)
 docs/           # architecture diagrams, screenshots, sample descriptions
 ```
 

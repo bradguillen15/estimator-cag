@@ -15,13 +15,15 @@ Mechanism, all native LangGraph (>= 1.2) per node, wired in ``build.py``:
    * ``degrade_task_handler`` (the per-task hours branch) -> the task becomes an UNMATCHED row plus an error, and the
      branch's normal edge continues to the join: one bad task neither aborts its siblings nor invents hours; the join
      flags it for recovery and the human sees the error at gate 2.
+   * ``needs_review_handler`` (the session 14 supervisor agents) -> an error plus ``status = "needs_review"`` and a ``goto`` back to
+     the supervisor, which finishes the run through the review gate.
    * ``keep_status_handler`` (the optional proposal) -> only an error is recorded: the human already validated the
      estimate, so a failed proposal must not downgrade its status.
 
 Gate nodes use none of this: ``interrupt()`` is control flow, not a failure.
 """
 
-from typing import Any
+from typing import Any, Protocol
 
 import structlog
 from langgraph.errors import NodeError, NodeTimeoutError
@@ -29,15 +31,23 @@ from langgraph.types import Command, RetryPolicy
 
 from app.embedding_pipeline.schemas import TaskHoursEstimate
 from app.exceptions import EstimationError, LLMProviderError, RetrievalError
-from app.services.graph.deps import GraphDeps
 
 log = structlog.get_logger()
 
 TRANSIENT_ERRORS = (LLMProviderError, RetrievalError, TimeoutError, NodeTimeoutError)
 FALLBACK_NODE = "fallback"
+SUPERVISOR_NODE = "supervisor"
 
 
-def retry_policy(deps: GraphDeps) -> RetryPolicy:
+class RetryKnobs(Protocol):
+    """The robustness fields ``retry_policy`` reads; ``GraphDeps`` and the supervisor's ``SupervisorDeps`` both carry them."""
+
+    retry_max_attempts: int
+    retry_initial_interval: float
+    retry_jitter: bool
+
+
+def retry_policy(deps: RetryKnobs) -> RetryPolicy:
     return RetryPolicy(
         max_attempts=deps.retry_max_attempts,
         initial_interval=deps.retry_initial_interval,
@@ -71,6 +81,17 @@ def degrade_task_handler(state: dict[str, Any], error: NodeError) -> Command[Any
     row = TaskHoursEstimate(module=state["module"], task=state["task"], has_match=False)
     message = f"{describe_error(error)} (task {state['module']} / {state['task']} left unmatched)"
     return Command(update={"task_hours": [row.model_dump()], "errors": [message]})
+
+
+def needs_review_handler(state: Any, error: NodeError) -> Command[Any]:  # noqa: ARG001
+    """Supervisor agents: record the error, mark the run ``needs_review`` and hand control back to the supervisor.
+
+    The failed node wrote nothing, so its static return edge never fired: the ``goto`` is explicit. The router then finishes
+    through the review gate once nothing legal is left (a failed agent is already in ``routing_history``, so it is never
+    re-dispatched). The run therefore completes with its partial artifacts instead of crashing.
+    """
+    log.error("graph_node_failed", node=error.node, error_type=type(error.error).__name__, error=str(error.error)[:200])
+    return Command(goto=SUPERVISOR_NODE, update={"errors": [describe_error(error)], "status": "needs_review"})
 
 
 async def fallback(state: Any) -> dict[str, Any]:  # noqa: ARG001

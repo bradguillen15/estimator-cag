@@ -453,3 +453,68 @@ def render_graph_proposal_prompt(
         modules=modules,
     )
     return system, user.strip()
+
+
+# Version of the session 14 supervisor prompts (app/prompts/supervisor/<version>/): router, extraction, classification.
+SUPERVISOR_PROMPT_VERSION = "v1"
+
+_SUPERVISOR_TAG_RE = re.compile(r"<(/?)\s*(transcript|requirements)\b", re.IGNORECASE)
+
+
+@lru_cache
+def _supervisor_environment(version: str) -> Environment:
+    version_dir = _PROMPTS_ROOT / "supervisor" / version
+    if not version_dir.is_dir():
+        raise PromptTemplateError(f"Unknown supervisor prompt version: {version!r}")
+    return _build_environment(version_dir)
+
+
+def _supervisor_line(value: object) -> str:
+    """One single-line, tag-defused string: model-supplied text must not break out of its block."""
+    return _SUPERVISOR_TAG_RE.sub(r"<\1 \2", " ".join(str(value).split()))
+
+
+def render_supervisor_router_prompt(
+    *,
+    transcript_chars: int,
+    requirements: int,
+    component_names: Sequence[str],
+    components: int,
+    matches: int,
+    covered: int,
+    estimate_produced: bool,
+    validation_run: bool,
+    dispatched: Sequence[str],
+    version: str = SUPERVISOR_PROMPT_VERSION,
+) -> tuple[str, str]:
+    """``(system, user)`` of the supervisor: a compact, factual digest of the state (never the transcript itself)."""
+    environment = _supervisor_environment(version)
+    system = environment.get_template("router_system.j2").render().strip()
+    user = environment.get_template("router_user.j2").render(
+        transcript_chars=transcript_chars,
+        requirements=requirements,
+        components=components,
+        component_names=", ".join(_supervisor_line(name)[:60] for name in component_names[:6]) or "none",
+        matches=matches,
+        covered=covered,
+        estimate_produced=estimate_produced,
+        validation_run=validation_run,
+        dispatched=", ".join(dispatched) or "none",
+    )
+    return system, user.strip()
+
+
+def render_supervisor_extraction_prompt(transcript: str, version: str = SUPERVISOR_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the requirements extraction call. Transcript tags that would close the block are defused."""
+    environment = _supervisor_environment(version)
+    system = environment.get_template("extract_system.j2").render().strip()
+    user = environment.get_template("extract_user.j2").render(transcript=_SUPERVISOR_TAG_RE.sub(r"<\1 \2", transcript.strip()))
+    return system, user.strip()
+
+
+def render_supervisor_classification_prompt(requirements: Sequence[str], version: str = SUPERVISOR_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the component classification call. Each requirement is one single-line, tag-defused bullet."""
+    environment = _supervisor_environment(version)
+    system = environment.get_template("classify_system.j2").render().strip()
+    user = environment.get_template("classify_user.j2").render(requirements=[_supervisor_line(r) for r in requirements])
+    return system, user.strip()
