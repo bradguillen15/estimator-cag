@@ -13,33 +13,18 @@ from typing import Protocol
 
 import structlog
 
-from app.embedding_pipeline.schemas import (
-    TaskHoursEstimate,
-    TaskHoursModuleInput,
-    TaskHoursResult,
-    TaskNeighbor,
-)
+from app.embedding_pipeline.schemas import TaskHoursModuleInput, TaskHoursResult
 from app.exceptions import RetrievalError
 from app.schemas.agent_estimation import AgentHoursResponse, AgentStructureResponse
+from app.services.agent.hours_merge import flag_tasks, merge_recovered
 from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
-from app.services.agent.schemas import AgentTaskRef, AgentTrace
+from app.services.agent.schemas import AgentTrace
 
 log = structlog.get_logger()
 
 
 class TaskHoursBaseline(Protocol):
     async def estimate_all(self, modules: list[TaskHoursModuleInput]) -> TaskHoursResult: ...
-
-
-def flag_reason(estimate: TaskHoursEstimate, min_reliability: float) -> str | None:
-    """Why (if at all) a deterministic estimate is worth handing to the agent."""
-    if not estimate.has_match:
-        return "no historical analog under the distance threshold"
-    if estimate.hours_range is not None:
-        return "historical analogs contradict (a range, not a point)"
-    if estimate.reliability is not None and estimate.reliability < min_reliability:
-        return f"low reliability ({estimate.reliability})"
-    return None
 
 
 class AgentWizardService:
@@ -82,18 +67,7 @@ class AgentWizardService:
             raise RetrievalError("No se pudo recuperar el contexto histórico.") from exc
 
         descriptions = {(m.name, t.name): t.description for m in modules for t in m.tasks}
-        flagged: list[AgentTaskRef] = []
-        for estimate in base.tasks:
-            reason = flag_reason(estimate, self._min_reliability)
-            if reason is not None:
-                flagged.append(
-                    AgentTaskRef(
-                        module=estimate.module,
-                        task=estimate.task,
-                        description=descriptions.get((estimate.module, estimate.task)),
-                        reason=reason,
-                    )
-                )
+        flagged = flag_tasks(base.tasks, descriptions, self._min_reliability)
         if not flagged:
             return AgentHoursResponse(tasks=base.tasks, agent_trace=AgentTrace(), flagged=0, recovered=0)
 
@@ -101,43 +75,12 @@ class AgentWizardService:
         run = await self._recovery_agent.run(
             flagged, persona=persona, reasoning_effort=reasoning_effort, max_iterations=max_iterations
         )
-        # Overwrite only the tasks the agent actually grounded; the rest keep their deterministic row.
-        recovered = {
-            (d.module, d.task): d for d in run.derivations if d.has_match and d.estimated_hours is not None
-        }
-        merged: list[TaskHoursEstimate] = []
-        for estimate in base.tasks:
-            derivation = recovered.get((estimate.module, estimate.task))
-            if derivation is None:
-                merged.append(estimate)
-                continue
-            merged.append(
-                estimate.model_copy(
-                    update={
-                        "estimated_hours": derivation.estimated_hours,
-                        "reliability": derivation.reliability,
-                        "dispersion": derivation.dispersion,
-                        "has_match": True,
-                        # The agent recovered a point estimate from its own analogs: the baseline range and neighbours are stale.
-                        "hours_range": None,
-                        "neighbors": [
-                            TaskNeighbor(
-                                source_id=n.source_id,
-                                budget_id=n.budget_id,
-                                estimated_hours=n.estimated_hours,
-                                distance=n.distance,
-                            )
-                            for n in derivation.neighbors
-                            if n.source_id is not None
-                        ],
-                    }
-                )
-            )
-        log.info("agent_hours_merged", flagged=len(flagged), recovered=len(recovered), stopped_reason=run.stopped_reason)
+        merged, recovered = merge_recovered(base.tasks, run.derivations)
+        log.info("agent_hours_merged", flagged=len(flagged), recovered=recovered, stopped_reason=run.stopped_reason)
         return AgentHoursResponse(
             tasks=merged,
             agent_trace=run.trace,
             flagged=len(flagged),
-            recovered=len(recovered),
+            recovered=recovered,
             stopped_reason=run.stopped_reason,
         )
