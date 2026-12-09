@@ -1,0 +1,10 @@
+<estimate>
+total_engineer_days: {{ total_days }}
+total_engineer_hours: {{ total_hours }}
+confidence: {{ confidence }}
+reliability_summary: {{ summary }}
+modules:
+{% for module in modules %}
+- {{ module.name }}: {{ module.tasks }} tasks, {{ module.hours }}h
+{% endfor %}
+</estimate>

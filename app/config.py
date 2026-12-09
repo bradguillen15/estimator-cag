@@ -109,15 +109,30 @@ class Settings(BaseSettings):
     agent_search_distance_threshold: float = Field(default=0.6, ge=0.0, le=2.0)
     agent_recovery_min_reliability: float = Field(default=0.35, ge=0.0, le=1.0)
     agent_endpoint_enabled: bool = False
-    # Session 13 pre-work: the estimation flow as a LangGraph StateGraph (POST /api/v1/estimate/graph, 404 when off:
-    # billed LLM calls, no auth here). Both models are "<provider>/<model>"; GRAPH_SEARCH_K is how many budgets each
-    # component search returns. The Postgres checkpointer (and the graph) is only opened when the endpoint is enabled;
+    # Session 13: the estimation flow as a multi-agent LangGraph (POST /api/v1/estimate/graph, 404 when off: billed LLM
+    # calls, no auth here). Models are "<provider>/<model>". The classifier, analysis and proposal agents are single
+    # structured calls; the structure and recovery agents reuse the session 12 AGENT_* settings, the structure agent with
+    # a reasoning effort chosen by the classifier's complexity (GRAPH_STRUCTURE_EFFORT_BY_COMPLEXITY, JSON in the env).
+    # GRAPH_PROPOSAL_ENABLED allows the optional commercial proposal (graph node and POST /graph/{id}/proposal).
+    # Robustness: LLM / retrieval nodes retry transient failures (GRAPH_RETRY_MAX_ATTEMPTS attempts including the first,
+    # exponential backoff from GRAPH_RETRY_INITIAL_INTERVAL seconds) and every attempt is capped by
+    # GRAPH_NODE_TIMEOUT_SECONDS; when retries run out the run ends "needs_review" with an error instead of failing.
+    # The Postgres checkpointer (and the graph) is only opened when the endpoint is enabled;
     # GRAPH_CHECKPOINTER_CONNECT_TIMEOUT (seconds) makes an unreachable Postgres fail fast at startup. Logfire exports
     # only when LOGFIRE_TOKEN is set (read by the logfire SDK itself, not declared here).
     graph_endpoint_enabled: bool = False
-    graph_extraction_model: str = "openai/gpt-4o-mini"
-    graph_classification_model: str = "openai/gpt-4o-mini"
-    graph_search_k: int = Field(default=5, ge=1, le=20)
+    graph_classifier_model: str = "openai/gpt-4o-mini"
+    graph_analysis_model: str = "openai/gpt-4o"
+    graph_proposal_model: str = "openai/gpt-4o"
+    graph_proposal_enabled: bool = True
+    graph_structure_effort_by_complexity: dict[str, Literal["minimal", "low", "medium", "high"]] = {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+    }
+    graph_retry_max_attempts: int = Field(default=3, ge=1, le=10)
+    graph_retry_initial_interval: float = Field(default=0.5, ge=0.0, le=60.0)
+    graph_node_timeout_seconds: float = Field(default=120.0, gt=0.0, le=900.0)
     graph_checkpointer_connect_timeout: int = Field(default=5, ge=1, le=60)
     logfire_service_name: str = "estimator-cag"
     app_env: str

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFound
 
@@ -378,8 +379,10 @@ def render_agent_hours_prompt(
     return system, environment.get_template("hours_user.j2").render(tasks=lines).strip()
 
 
-# Version of the estimation graph prompts (app/prompts/graph/<version>/): extraction and classification nodes.
+# Version of the estimation graph prompts (app/prompts/graph/<version>/): classifier, analysis and proposal agents.
 GRAPH_PROMPT_VERSION = "v1"
+
+_GRAPH_TAG_RE = re.compile(r"<(/?)\s*(transcript|estimate)\b", re.IGNORECASE)
 
 
 @lru_cache
@@ -390,18 +393,63 @@ def _graph_environment(version: str) -> Environment:
     return _build_environment(version_dir)
 
 
-def render_graph_extract_prompt(transcript: str, version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
-    """``(system, user)`` of the requirements extraction node. Transcript tags that would close the block early are defused."""
+def _line(value: object) -> str:
+    """One single-line, tag-defused string (model- or human-supplied text must not close the ``<estimate>`` block)."""
+    return _GRAPH_TAG_RE.sub(r"<\1 \2", " ".join(str(value).split()))
+
+
+def render_graph_classifier_prompt(transcript: str, version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the classifier agent. Transcript tags that would close the block early are defused."""
     environment = _graph_environment(version)
-    system = environment.get_template("extract_system.j2").render().strip()
-    user = environment.get_template("extract_user.j2").render(transcript=_AGENT_TAG_RE.sub(r"<\1 transcript", transcript.strip()))
+    system = environment.get_template("classifier_system.j2").render().strip()
+    user = environment.get_template("classifier_user.j2").render(transcript=_GRAPH_TAG_RE.sub(r"<\1 \2", transcript.strip()))
     return system, user.strip()
 
 
-def render_graph_classify_prompt(requirements: list[str], version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
-    """``(system, user)`` of the component classification node; each requirement is one single-line bullet."""
+def render_graph_analysis_prompt(estimate: Mapping[str, Any], version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the analysis agent: a compact digest of the estimate tree plus the deterministic ratio."""
     environment = _graph_environment(version)
-    system = environment.get_template("classify_system.j2").render().strip()
-    lines = [" ".join(requirement.split()) for requirement in requirements]
-    user = environment.get_template("classify_user.j2").render(requirements=lines)
+    tasks = [
+        {
+            "module": _line(module.get("name")),
+            "name": _line(task.get("name")),
+            "hours": f"{task['estimated_hours']}h" if task.get("estimated_hours") is not None else "NO MATCH",
+            "reliability": task.get("reliability"),
+            "has_match": bool(task.get("has_match")),
+            "range": _line(task["hours_range"]) if task.get("hours_range") else None,
+        }
+        for module in estimate.get("modules") or []
+        for task in module.get("tasks") or []
+    ]
+    system = environment.get_template("analysis_system.j2").render().strip()
+    user = environment.get_template("analysis_user.j2").render(
+        total_hours=estimate.get("total_engineer_hours"),
+        total_days=estimate.get("total_engineer_days"),
+        ratio=estimate.get("grounded_task_ratio"),
+        tasks=tasks,
+    )
+    return system, user.strip()
+
+
+def render_graph_proposal_prompt(
+    estimate: Mapping[str, Any], analysis_report: Mapping[str, Any] | None, version: str = GRAPH_PROMPT_VERSION
+) -> tuple[str, str]:
+    """``(system, user)`` of the proposal agent: per-module totals of the validated estimate and the report summary."""
+    environment = _graph_environment(version)
+    modules = [
+        {
+            "name": _line(module.get("name")),
+            "tasks": len(module.get("tasks") or []),
+            "hours": sum(t.get("estimated_hours") or 0 for t in module.get("tasks") or []),
+        }
+        for module in estimate.get("modules") or []
+    ]
+    system = environment.get_template("proposal_system.j2").render().strip()
+    user = environment.get_template("proposal_user.j2").render(
+        total_days=estimate.get("total_engineer_days"),
+        total_hours=estimate.get("total_engineer_hours"),
+        confidence=estimate.get("confidence"),
+        summary=_line((analysis_report or {}).get("summary", "")),
+        modules=modules,
+    )
     return system, user.strip()

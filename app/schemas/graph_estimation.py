@@ -1,14 +1,19 @@
-"""HTTP contract of ``POST /api/v1/estimate/graph`` (session 13): transcript in, estimate + status out.
+"""HTTP contract of the multi-agent estimation graph (session 13): start, resume, read state, stateless proposal.
 
-The graph machinery is invisible to the caller. ``Component`` / ``BudgetMatch`` are the graph state's own TypedDicts,
-reused so the contract cannot drift from what the nodes produce.
+The run is a conversation with two human gates over one ``thread_id`` (``estimation_id``):
+
+* ``POST /estimate/graph``                    start; runs to the first gate and returns a ``GraphRunState``.
+* ``POST /estimate/graph/{id}/resume``        feed the human decision to the gate the run is paused at.
+* ``GET  /estimate/graph/{id}/state``         read the current snapshot (a client can recover a paused run after any delay).
+* ``POST /estimate/graph/{id}/proposal``      draft a commercial proposal from the run's estimate; stateless.
+
+``GraphRunState.state`` is the technical lifecycle (``running`` / ``paused`` / ``completed``); ``status`` is the business
+outcome the graph decided (``validated`` / ``needs_review`` / ``rejected``), null until a gate or the fallback sets it.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-
-from app.services.graph.state import BudgetMatch, Component
 
 
 class GraphEstimateRequest(BaseModel):
@@ -18,13 +23,46 @@ class GraphEstimateRequest(BaseModel):
     )
 
 
-class GraphEstimateResponse(BaseModel):
-    """The graph's terminal state. ``estimate`` is in engineer-hours; ``status`` is what the validation node decided."""
+class GraphResumeRequest(BaseModel):
+    """The human's answer to whichever gate the run is paused at; its shape depends on ``pending_gate.gate``.
+
+    * ``structure_review``: ``{"approved": bool, "modules": [{"name", "tasks": [{"name", "description"}]}]}`` (``approved``
+      defaults to true; omit ``modules`` to accept the proposed structure; not approved ends the run as ``rejected``).
+    * ``final_review``: ``{"validated": bool, "estimate_overrides": {...}, "want_proposal": bool}``.
+    """
+
+    decision: dict[str, Any] = Field(default_factory=dict)
+
+
+class PendingGate(BaseModel):
+    """The human gate a paused run is waiting on (the ``interrupt`` payload)."""
+
+    gate: str = Field(description='"structure_review" or "final_review".')
+    estimation_id: str
+    payload: dict[str, Any] = Field(default_factory=dict, description="What the human reviews at this gate.")
+
+
+class GraphRunState(BaseModel):
+    """A snapshot of the run: paused at a gate, still running, or completed."""
 
     estimation_id: str
-    status: str = Field(description='"validated" or "needs_review".')
-    estimate: dict[str, Any] | None = None
-    requirements: list[str] = Field(default_factory=list)
-    components: list[Component] = Field(default_factory=list)
-    budget_matches: list[BudgetMatch] = Field(default_factory=list)
-    errors: list[str] = Field(default_factory=list, description="Soft failures and validation issues.")
+    state: Literal["running", "paused", "completed"]
+    status: str | None = Field(default=None, description='Business outcome: "validated", "needs_review" or "rejected".')
+    pending_gate: PendingGate | None = None
+    complexity: str | None = None
+    structure: dict[str, Any] | None = None
+    task_hours: list[dict[str, Any]] = Field(default_factory=list)
+    estimate: dict[str, Any] | None = Field(default=None, description="In engineer-hours; see services/graph/estimate.py.")
+    analysis_report: dict[str, Any] | None = None
+    proposal: str | None = Field(default=None, description="Markdown, only when a proposal was requested at gate 2.")
+    errors: list[str] = Field(default_factory=list, description="Soft failures (retries exhausted, degraded tasks).")
+
+
+class GraphProposalResponse(BaseModel):
+    """The stateless proposal: the structured draft and its Markdown body."""
+
+    title: str
+    executive_summary: str
+    scope: list[str]
+    total_engineer_days: int | None
+    body_markdown: str

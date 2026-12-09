@@ -1,6 +1,6 @@
 """Logfire boot (session 13): one trace per request, one span per graph node.
 
-* ``logfire.span("node: ...")`` calls in ``services/graph/nodes.py`` become one span per node;
+* ``logfire.span("node: ...")`` calls in ``services/graph/agents/`` become one span per node;
 * ``instrument_fastapi`` gives the HTTP request its root span; ``instrument_httpx`` captures the OpenAI / embedding HTTP
   calls; ``instrument_litellm`` records each LiteLLM call as a span when the optional ``logfire[litellm]`` extra is installed.
 
