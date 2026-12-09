@@ -41,3 +41,11 @@ def build_async_engine(database_url: str) -> AsyncEngine:
 def build_async_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """``expire_on_commit=False`` keeps ORM objects (e.g. a new document id) readable after the commit."""
     return async_sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def libpq_database_url(database_url: str) -> str:
+    """A plain libpq DSN (``postgresql://...``): the SQLAlchemy driver token (``+psycopg`` / ``+asyncpg``) is stripped."""
+    for token in ("+psycopg", "+asyncpg"):
+        if token in database_url:
+            return database_url.replace(token, "", 1)
+    return database_url

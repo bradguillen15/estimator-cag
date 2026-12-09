@@ -33,6 +33,7 @@ from app.persistence.repositories.jobs import sql_jobs_scope
 from app.persistence.repositories.mappings import PostgresMappingStore
 from app.prompts.loader import PROMPT_VERSION, available_prompt_versions
 from app.schemas.agent_estimation import AgentHoursRequest, AgentStructureRequest
+from app.schemas.graph_estimation import GraphEstimateRequest
 from app.schemas.rag_estimation import RagEstimateRequest
 from app.schemas.estimations import Audience, DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.attachments import MAX_ATTACHMENT_BYTES, Attachment, check_attachment_count
@@ -52,6 +53,7 @@ from app.services.agent.loop import EstimationAgent
 from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
 from app.services.agent.tools import AgentTools, TaskHoursTools
 from app.services.agent.wizard import AgentWizardService
+from app.services.graph.nodes import GraphDeps
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import (
@@ -216,6 +218,26 @@ def require_agent_endpoint() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
+def require_graph_endpoint() -> None:
+    """Gate of ``/estimate/graph``: billed LLM calls with no auth here, so it answers 404 unless ``GRAPH_ENDPOINT_ENABLED``."""
+    if not settings.graph_endpoint_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def get_graph_deps() -> GraphDeps | None:
+    """Collaborators of the estimation graph nodes; ``None`` without an OpenAI key (no embeddings), so the graph is not built."""
+    retriever = get_rag_retriever()
+    if retriever is None:
+        return None
+    return GraphDeps(
+        provider=get_llm_provider(settings),
+        retriever=retriever,
+        extraction_model=settings.graph_extraction_model,
+        classification_model=settings.graph_classification_model,
+        search_k=settings.graph_search_k,
+    )
+
+
 def get_agent_wizard_service() -> AgentWizardService | None:
     """Wizard agent use cases: Responses provider + deterministic baseline + historical-task search.
 
@@ -363,6 +385,11 @@ def get_safe_rag_request(body: RagEstimateRequest) -> RagEstimateRequest:
 
 def _guard_persona(persona: str | None) -> str | None:
     return _get_input_guardrails().check(persona) if persona and persona.strip() else persona
+
+
+def get_safe_graph_request(body: GraphEstimateRequest) -> GraphEstimateRequest:
+    """The graph request after the input guardrails on the transcript (rejection = HTTP 400)."""
+    return body.model_copy(update={"transcript": _get_input_guardrails().check(body.transcript)})
 
 
 def get_safe_agent_structure_request(body: AgentStructureRequest) -> AgentStructureRequest:

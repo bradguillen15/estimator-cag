@@ -440,6 +440,50 @@ exposed without auth. The input guardrails run on the brief, the optional `perso
 injection). Other new settings: `AGENT_SEARCH_DISTANCE_THRESHOLD` (0.6) and `AGENT_RECOVERY_MIN_RELIABILITY` (0.35).
 `uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard` runs both phases from the CLI (billed).
 
+## Estimation graph (session 13 pre-work)
+
+The estimation flow re-expressed as a LangGraph `StateGraph` (`app/services/graph/`): a typed shared state with
+accumulator reducers (`budget_matches`, `errors`), five nodes and a conditional exit on the validation status.
+
+```
+START -> extract_requirements -> classify_components -> search_budgets -> generate_estimate -> validate_and_consolidate -> END
+```
+
+`extract_requirements` and `classify_components` are structured LLM calls (prompts in `app/prompts/graph/v1/`);
+`search_budgets` runs the agent's vector + rerank search once per component, sequentially; `generate_estimate` and
+`validate_and_consolidate` are deterministic and in engineer-hours (median of the references + 15% contingency, then the
+agent's guardrails), so hours never come from model text. A component without references stays in the estimate at 0h,
+flagged `unbudgeted`, and the run ends `needs_review` (otherwise `validated`).
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/v1/estimate/graph` | `{transcript, estimation_id?}` -> `{estimation_id, status, estimate, requirements, components, budget_matches, errors}`. `estimation_id` is the checkpointer `thread_id` (random when omitted). |
+
+**Off by default**: `GRAPH_ENDPOINT_ENABLED=false` answers 404 (billed LLM calls, no auth). Input guardrails on the
+transcript (400 on a prompt injection); 503 when the graph could not be built at startup.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `GRAPH_ENDPOINT_ENABLED` | `false` | Gates the endpoint; the Postgres checkpointer and the graph are only opened when `true`. |
+| `GRAPH_EXTRACTION_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the extraction node. |
+| `GRAPH_CLASSIFICATION_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the classification node. |
+| `GRAPH_SEARCH_K` | `5` | Budgets returned per component search. |
+| `GRAPH_CHECKPOINTER_CONNECT_TIMEOUT` | `5` | Seconds before an unreachable Postgres fails the checkpointer at startup. |
+| `LOGFIRE_SERVICE_NAME` | `estimator-cag` | Service name of the traces. |
+| `LOGFIRE_TOKEN` | unset | Read by the Logfire SDK: traces are exported only when it is set. |
+
+**Checkpointer.** `AsyncPostgresSaver` on the project Postgres (the DSN is derived from `DATABASE_URL`; it creates its own
+`checkpoints*` tables next to the pgvector ones, `setup()` runs at startup). A failure to open it is logged
+(`graph_init_failed`) and never blocks boot. **Logfire** (`app/observability.py`): one trace per request with one span per
+node, plus FastAPI and httpx instrumentation (and LiteLLM when the optional `logfire[litellm]` extra is installed).
+Nothing is sent without `LOGFIRE_TOKEN`.
+
+```bash
+# BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Prints status, requirements, components, matches, estimate, errors.
+uv run python scripts/s13/run_graph.py --memory                      # in-memory checkpointer
+LOGFIRE_TOKEN=... uv run python scripts/s13/run_graph.py             # Postgres checkpointer + exported trace
+```
+
 ## Project structure
 
 ```
@@ -449,7 +493,7 @@ data/           # ingestion catalog, seed files and budgets_sample.json (embeddi
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
 evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
-scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed)
+scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed)
 docs/           # architecture diagrams, screenshots, sample descriptions
 ```
 

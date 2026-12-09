@@ -376,3 +376,32 @@ def render_agent_hours_prompt(
     system = _with_persona(environment.get_template("hours_system.j2").render().strip(), persona)
     lines = [_AGENT_TASKS_TAG_RE.sub(r"<\1 tasks", json.dumps(task, ensure_ascii=False)) for task in tasks]
     return system, environment.get_template("hours_user.j2").render(tasks=lines).strip()
+
+
+# Version of the estimation graph prompts (app/prompts/graph/<version>/): extraction and classification nodes.
+GRAPH_PROMPT_VERSION = "v1"
+
+
+@lru_cache
+def _graph_environment(version: str) -> Environment:
+    version_dir = _PROMPTS_ROOT / "graph" / version
+    if not version_dir.is_dir():
+        raise PromptTemplateError(f"Unknown graph prompt version: {version!r}")
+    return _build_environment(version_dir)
+
+
+def render_graph_extract_prompt(transcript: str, version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the requirements extraction node. Transcript tags that would close the block early are defused."""
+    environment = _graph_environment(version)
+    system = environment.get_template("extract_system.j2").render().strip()
+    user = environment.get_template("extract_user.j2").render(transcript=_AGENT_TAG_RE.sub(r"<\1 transcript", transcript.strip()))
+    return system, user.strip()
+
+
+def render_graph_classify_prompt(requirements: list[str], version: str = GRAPH_PROMPT_VERSION) -> tuple[str, str]:
+    """``(system, user)`` of the component classification node; each requirement is one single-line bullet."""
+    environment = _graph_environment(version)
+    system = environment.get_template("classify_system.j2").render().strip()
+    lines = [" ".join(requirement.split()) for requirement in requirements]
+    user = environment.get_template("classify_user.j2").render(requirements=lines)
+    return system, user.strip()
