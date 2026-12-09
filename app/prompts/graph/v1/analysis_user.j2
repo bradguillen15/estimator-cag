@@ -1,0 +1,9 @@
+<estimate>
+total_engineer_hours: {{ total_hours }}
+total_engineer_days: {{ total_days }}
+grounded_task_ratio: {{ ratio }}
+tasks:
+{% for task in tasks %}
+- [{{ task.module }}] {{ task.name }}: {{ task.hours }} (reliability={{ task.reliability }}, has_match={{ task.has_match }}{% if task.range %}, range={{ task.range }}{% endif %})
+{% endfor %}
+</estimate>

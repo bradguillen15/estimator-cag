@@ -99,16 +99,20 @@ via `loop.run_tool_calls`). The router is gated by `require_agent_endpoint` (`AG
 validation); `get_safe_agent_*_request` run the input guardrails on the brief, persona and every task text. Per-request model override is
 deliberately absent. Run both phases from the CLI (billed): `scripts/s12/run_agent.py <transcript> --wizard`.
 
-Estimation graph (session 13 pre-work, `services/graph/` + `routers/graph_estimations.py` + `schemas/graph_estimation.py`): `POST /api/v1/estimate/graph`
-runs a LangGraph `StateGraph` (`build_graph(deps, checkpointer)`): `extract_requirements` → `classify_components` → `search_budgets` (sequential, the
-agent's `AgentTools.search_budgets`) → `generate_estimate` → `validate_and_consolidate` → conditional exit on `status` (`validated` / `needs_review`, both
-END). `state.py` is the typed state (`budget_matches` and `errors` use `operator.add` reducers); nodes are `(state, deps)` functions that never import
-`app.dependencies` (collaborators arrive in `GraphDeps`, bound in `build.py`), each body inside a `logfire.span("node: ...")`. The LLM calls go through
-`StructuredLLMProvider.complete_structured` (prompts: `app/prompts/graph/v1/`); hours stay deterministic (`calculate_estimate` / `validate_estimate`), an
-unbudgeted component stays at 0h and forces `needs_review`. The `AsyncPostgresSaver` lives in `persistence/checkpointer.py` (`thread_id` =
-`estimation_id`); the lifespan opens it and builds the graph into `app.state.graph` only when `GRAPH_ENDPOINT_ENABLED` (failure = `graph_init_failed`,
-graph `None`, endpoint 503). The router is gated by `require_graph_endpoint` (404 before body validation) and `get_safe_graph_request` (guardrails).
-`app/observability.py` boots Logfire (idempotent, never raises, exports only with `LOGFIRE_TOKEN`). Run (billed): `scripts/s13/run_graph.py [--memory]`.
+Estimation graph (session 13, `services/graph/` + `routers/graph_estimations.py` + `schemas/graph_estimation.py`): a multi-agent LangGraph `StateGraph`
+(`build_graph(deps, checkpointer)`): `classifier_agent` ==`Command`==> `structure_agent` (the session 12 `StructureAgent`) → `human_gate_structure` (`interrupt()` #1) →
+`fan_out_hours` (conditional edge, one `Send` per approved task) → `estimate_task_hours` (deterministic, `TaskHoursEstimator.estimate_one`) → `recover_and_handover`
+(join: flag + one `HoursRecoveryAgent` run, rules shared with the wizard in `services/agent/hours_merge.py`) ==`Command`==> `analysis_agent` → `human_gate_analysis`
+(`interrupt()` #2) → `proposal_agent` (only on request) → END. `state.py` is the typed state (`task_hours` has the keyed `merge_task_hours` reducer, `errors` `operator.add`);
+`estimate.py` holds the pure helpers (tree → estimate, totals, human overrides); nodes are `(state, deps)` functions under `agents/` that never import `app.dependencies`
+(collaborators arrive in `GraphDeps`, bound in `build.py`), each body inside a `logfire.span("node: ...")`; a gate calls `interrupt()` first and writes no reducer
+channel after it. LLM calls go through `StructuredLLMProvider.complete_structured` (prompts: `app/prompts/graph/v1/`); hours stay deterministic and never come from
+model text. Robustness (`resilience.py`): per-node `timeout`, `RetryPolicy` on transient errors only, and an `error_handler` that ends the run `needs_review` through the
+`fallback` node (a failed hours branch degrades to an unmatched row; a failed proposal keeps the status). Rejecting gate 1 ends `rejected`. The router is a conversation:
+start (runs to gate 1), `/{id}/resume` (409 when not paused), `/{id}/state` (404 unknown), `/{id}/proposal` (stateless, `get_proposal_builder`). The `AsyncPostgresSaver` lives in
+`persistence/checkpointer.py` (`thread_id` = `estimation_id`); the lifespan opens it and builds the graph into `app.state.graph` only when `GRAPH_ENDPOINT_ENABLED`
+(failure = `graph_init_failed`, graph `None`, endpoint 503). The router is gated by `require_graph_endpoint` (404 before body validation) and `get_safe_graph_request` (guardrails).
+`app/observability.py` boots Logfire (idempotent, never raises, exports only with `LOGFIRE_TOKEN`). Run (billed): `scripts/s13/run_graph.py [--memory] [--auto-approve [--proposal]]`.
 
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
@@ -186,8 +190,8 @@ app/
     ├── attachments.py          # PDF/.docx text extraction (pypdf, python-docx), appended to the transcript
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
-    ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop, shared `run_tool_calls`) · phases.py (StructureAgent, HoursRecoveryAgent) · wizard.py (AgentWizardService: structure + hybrid hours; TaskHoursTools in tools.py)
-    ├── graph/                  # Session 13 estimation graph: state.py (typed state + reducers) · schemas.py (LLM output models) · nodes.py (five nodes, GraphDeps) · build.py (build_graph, route_on_status)
+    ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop, shared `run_tool_calls`) · phases.py (StructureAgent, HoursRecoveryAgent) · hours_merge.py (flag + merge rules shared by the wizard and the graph) · wizard.py (AgentWizardService: structure + hybrid hours; TaskHoursTools in tools.py)
+    ├── graph/                  # Session 13 estimation graph: state.py (typed state + reducers) · schemas.py (LLM output models) · estimate.py (pure estimate helpers) · deps.py (GraphDeps) · agents/ (classifier, structure, gates, hours, analysis, proposal nodes) · resilience.py (retry, timeout, fallback) · build.py (build_graph, fan_out_hours, route_after_gate2)
     ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
@@ -201,7 +205,7 @@ scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (b
 scripts/s11/             # session 11 live: build_contradictions.py loads data/task_corpus_contradictions.json (40h vs 90h, validate by default, `--ingest` is billed and never runs in tests)
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
-scripts/s13/             # session 13: run_graph.py runs the estimation graph on a transcript (`--memory` for an in-memory saver; BILLED, never in tests)
+scripts/s13/             # session 13: run_graph.py runs the estimation graph on a transcript (`--memory` for an in-memory saver, `--auto-approve` plays both gates; BILLED, never in tests)
 scripts/s12/             # session 12: run_agent.py runs the agent on a transcript from data/transcripts/ and prints the trace (BILLED, never in tests)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
@@ -246,7 +250,7 @@ patch around it.
 | Cache backends | `services/cache/` | `redis` / `redisvl` are imported only under `app/services/cache/`; callers see the `ResponseCache` / `SemanticCache` Protocols |
 | Input guardrails | `services/guardrails/input.py` | Run in the `get_safe_request` dependency (see §5.1), never inside a streaming handler |
 | DB access | `app/persistence/` | `sqlalchemy` / `psycopg` / `asyncpg` / `pgvector` imported only there; services see the `JobsRepository` / `MappingStore` / `ChunkStore` Protocols. The vector store is async (asyncpg, URL derived from `DATABASE_URL`); Alembic and the session 6 repositories stay sync |
-| Tracing (Logfire) | `observability.py` + `logfire.span` in `services/graph/nodes.py` | Booted once from `main.py`; failures are swallowed. `LOGFIRE_TOKEN` is read by the SDK itself, never by app code |
+| Tracing (Logfire) | `observability.py` + `logfire.span` in `services/graph/agents/` | Booted once from `main.py`; failures are swallowed. `LOGFIRE_TOKEN` is read by the SDK itself, never by app code |
 | Env vars & secrets | `config.py` | `os.getenv` anywhere else is a bug |
 
 ---

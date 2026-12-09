@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Annotated
 
 import structlog
@@ -53,7 +53,8 @@ from app.services.agent.loop import EstimationAgent
 from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
 from app.services.agent.tools import AgentTools, TaskHoursTools
 from app.services.agent.wizard import AgentWizardService
-from app.services.graph.nodes import GraphDeps
+from app.services.graph.agents.proposal import ProposalBuilder, build_proposal
+from app.services.graph.deps import GraphDeps
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import (
@@ -226,15 +227,58 @@ def require_graph_endpoint() -> None:
 
 def get_graph_deps() -> GraphDeps | None:
     """Collaborators of the estimation graph nodes; ``None`` without an OpenAI key (no embeddings), so the graph is not built."""
-    retriever = get_rag_retriever()
-    if retriever is None:
+    estimator = get_task_hours_estimator()
+    phases = _get_agent_phases()
+    if estimator is None or phases is None:
         return None
+    structure_agent, recovery_agent = phases
     return GraphDeps(
         provider=get_llm_provider(settings),
-        retriever=retriever,
-        extraction_model=settings.graph_extraction_model,
-        classification_model=settings.graph_classification_model,
-        search_k=settings.graph_search_k,
+        structure_agent=structure_agent,
+        recovery_agent=recovery_agent,
+        hours_estimator=estimator,
+        classifier_model=settings.graph_classifier_model,
+        analysis_model=settings.graph_analysis_model,
+        proposal_model=settings.graph_proposal_model,
+        proposal_enabled=settings.graph_proposal_enabled,
+        effort_by_complexity=settings.graph_structure_effort_by_complexity,
+        min_reliability=settings.agent_recovery_min_reliability,
+        retry_max_attempts=settings.graph_retry_max_attempts,
+        retry_initial_interval=settings.graph_retry_initial_interval,
+        node_timeout_seconds=settings.graph_node_timeout_seconds,
+    )
+
+
+def get_proposal_builder() -> ProposalBuilder:
+    """The stateless proposal writer of ``POST /estimate/graph/{id}/proposal``: the graph's ``build_proposal`` with the
+    configured provider and model bound (no OpenAI key needed: it is one structured call through LiteLLM)."""
+    return partial(build_proposal, get_llm_provider(settings), settings.graph_proposal_model)
+
+
+def _get_agent_phases() -> tuple[StructureAgent, HoursRecoveryAgent] | None:
+    """The session 12 structure and recovery agents over the Responses provider; ``None`` without an OpenAI key.
+
+    Shared by the wizard service and the estimation graph. A bad ``AGENT_MODEL`` raises ``ValueError``.
+    """
+    embedder = get_openai_embedder()
+    if embedder is None:
+        return None
+    provider = get_responses_provider(settings)
+    search = HistoricalTaskSearcher(
+        embedder=embedder,
+        store=get_chunk_store(),
+        top_k=settings.agent_search_k,
+        distance_threshold=settings.agent_search_distance_threshold,
+    )
+    return (
+        StructureAgent(provider, model=settings.agent_model, reasoning_effort=settings.agent_reasoning_effort),
+        HoursRecoveryAgent(
+            provider,
+            TaskHoursTools(search, distance_weighted_consensus),
+            model=settings.agent_model,
+            reasoning_effort=settings.agent_reasoning_effort,
+            max_iterations=settings.agent_max_iterations,
+        ),
     )
 
 
@@ -244,25 +288,13 @@ def get_agent_wizard_service() -> AgentWizardService | None:
     ``None`` without an OpenAI key (no embeddings, no Responses API); a bad ``AGENT_MODEL`` raises ``ValueError``.
     """
     baseline = get_task_hours_estimator()
-    embedder = get_openai_embedder()
-    if baseline is None or embedder is None:
+    phases = _get_agent_phases()
+    if baseline is None or phases is None:
         return None
-    provider = get_responses_provider(settings)
-    search = HistoricalTaskSearcher(
-        embedder=embedder,
-        store=get_chunk_store(),
-        top_k=settings.agent_search_k,
-        distance_threshold=settings.agent_search_distance_threshold,
-    )
+    structure_agent, recovery_agent = phases
     return AgentWizardService(
-        structure_agent=StructureAgent(provider, model=settings.agent_model, reasoning_effort=settings.agent_reasoning_effort),
-        recovery_agent=HoursRecoveryAgent(
-            provider,
-            TaskHoursTools(search, distance_weighted_consensus),
-            model=settings.agent_model,
-            reasoning_effort=settings.agent_reasoning_effort,
-            max_iterations=settings.agent_max_iterations,
-        ),
+        structure_agent=structure_agent,
+        recovery_agent=recovery_agent,
         baseline=baseline,
         min_reliability=settings.agent_recovery_min_reliability,
     )

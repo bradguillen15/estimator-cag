@@ -1,19 +1,29 @@
-"""``POST /api/v1/estimate/graph`` (session 13): the estimation flow as a LangGraph run.
+"""The multi-agent estimation graph over HTTP (session 13): start, resume, read state, stateless proposal.
 
-Drives the compiled graph built at startup (``app.state.graph``) with the request's ``estimation_id`` as the checkpointer
-``thread_id``. Gated by ``GRAPH_ENDPOINT_ENABLED`` (404 when off, before body validation): billed LLM calls, no auth
-here. The input guardrails run in ``get_safe_graph_request`` (400 on rejection). 503 when the graph could not be built
-at startup (e.g. the checkpointer's Postgres was unreachable); LLM / retrieval failures are mapped by main.py handlers.
+Drives the compiled graph built at startup (``app.state.graph``) with the ``estimation_id`` as the checkpointer
+``thread_id``. Gated by ``GRAPH_ENDPOINT_ENABLED`` (404 when off, before body validation): billed LLM calls, no auth here.
+The input guardrails run in ``get_safe_graph_request`` (400 on rejection). 503 when the graph could not be built at
+startup (e.g. the checkpointer's Postgres was unreachable). The graph degrades a failing node to ``status =
+"needs_review"`` itself; an LLM / retrieval error that still escapes (the proposal endpoint) is mapped by main.py (502).
 """
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
+from langgraph.types import Command
 
-from app.dependencies import get_safe_graph_request, require_graph_endpoint
-from app.schemas.graph_estimation import GraphEstimateRequest, GraphEstimateResponse
+from app.config import settings
+from app.dependencies import get_proposal_builder, get_safe_graph_request, require_graph_endpoint
+from app.schemas.graph_estimation import (
+    GraphEstimateRequest,
+    GraphProposalResponse,
+    GraphResumeRequest,
+    GraphRunState,
+    PendingGate,
+)
+from app.services.graph.agents.proposal import ProposalBuilder
 
 logger = structlog.get_logger()
 
@@ -22,24 +32,94 @@ router = APIRouter(prefix="/estimate", tags=["estimate-graph"], dependencies=[De
 SafeRequest = Annotated[GraphEstimateRequest, Depends(get_safe_graph_request)]
 
 
-@router.post("/graph", response_model=GraphEstimateResponse)
-async def estimate_graph(request: Request, body: SafeRequest) -> GraphEstimateResponse:
-    """Run the graph over a transcript and return the estimate and its status."""
+def _require_graph(request: Request) -> Any:
     graph = getattr(request.app.state, "graph", None)
     if graph is None:
         logger.error("graph_failed", reason="graph_unavailable")
         raise HTTPException(status_code=503, detail="Estimation graph is not available.")
-    estimation_id = body.estimation_id or str(uuid4())
-    result = await graph.ainvoke(
-        {"transcript": body.transcript, "estimation_id": estimation_id},
-        {"configurable": {"thread_id": estimation_id}},
-    )
-    return GraphEstimateResponse(
+    return graph
+
+
+def _config(estimation_id: str) -> dict[str, Any]:
+    return {"configurable": {"thread_id": estimation_id}}
+
+
+def _pending_gate(estimation_id: str, snapshot: Any) -> PendingGate | None:
+    interrupts = list(snapshot.interrupts or ()) or [i for task in snapshot.tasks for i in task.interrupts]
+    if not snapshot.next or not interrupts:
+        return None
+    value = interrupts[0].value or {}
+    return PendingGate(
+        gate=value.get("gate", "unknown"),
         estimation_id=estimation_id,
-        status=result.get("status") or "needs_review",
-        estimate=result.get("estimate"),
-        requirements=result.get("requirements") or [],
-        components=result.get("components") or [],
-        budget_matches=result.get("budget_matches") or [],
-        errors=result.get("errors") or [],
+        payload={k: v for k, v in value.items() if k not in ("gate", "estimation_id")},
     )
+
+
+def _run_state(estimation_id: str, snapshot: Any) -> GraphRunState:
+    """A LangGraph ``StateSnapshot`` as the public ``GraphRunState``."""
+    values = snapshot.values or {}
+    gate = _pending_gate(estimation_id, snapshot)
+    return GraphRunState(
+        estimation_id=estimation_id,
+        state="completed" if not snapshot.next else ("paused" if gate else "running"),
+        status=values.get("status"),
+        pending_gate=gate,
+        complexity=values.get("complexity"),
+        structure=values.get("structure"),
+        task_hours=values.get("task_hours") or [],
+        estimate=values.get("estimate"),
+        analysis_report=values.get("analysis_report"),
+        proposal=values.get("proposal"),
+        errors=values.get("errors") or [],
+    )
+
+
+@router.post("/graph", response_model=GraphRunState)
+async def start_graph(request: Request, body: SafeRequest) -> GraphRunState:
+    """Start the flow and run it to the first human gate."""
+    graph = _require_graph(request)
+    estimation_id = body.estimation_id or str(uuid4())
+    config = _config(estimation_id)
+    await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
+    return _run_state(estimation_id, await graph.aget_state(config))
+
+
+@router.post("/graph/{estimation_id}/resume", response_model=GraphRunState)
+async def resume_graph(request: Request, estimation_id: str, body: GraphResumeRequest) -> GraphRunState:
+    """Resume a paused run with the human's decision; it continues to the next gate or to the end."""
+    graph = _require_graph(request)
+    config = _config(estimation_id)
+    snapshot = await graph.aget_state(config)
+    if not snapshot.next:
+        raise HTTPException(status_code=409, detail="No pending human gate for this estimation_id (completed or unknown).")
+    await graph.ainvoke(Command(resume=body.decision), config)
+    return _run_state(estimation_id, await graph.aget_state(config))
+
+
+@router.get("/graph/{estimation_id}/state", response_model=GraphRunState)
+async def graph_state(request: Request, estimation_id: str) -> GraphRunState:
+    """Read the current snapshot of a run (pending gate and artifacts)."""
+    graph = _require_graph(request)
+    snapshot = await graph.aget_state(_config(estimation_id))
+    if not snapshot.created_at and not snapshot.values:
+        raise HTTPException(status_code=404, detail="Unknown estimation_id.")
+    return _run_state(estimation_id, snapshot)
+
+
+@router.post("/graph/{estimation_id}/proposal", response_model=GraphProposalResponse)
+async def graph_proposal(
+    request: Request, estimation_id: str, build: Annotated[ProposalBuilder, Depends(get_proposal_builder)]
+) -> GraphProposalResponse:
+    """Draft a commercial proposal from the run's current estimate. Stateless: the graph is read, never mutated."""
+    if not settings.graph_proposal_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+    graph = _require_graph(request)
+    snapshot = await graph.aget_state(_config(estimation_id))
+    if not snapshot.created_at and not snapshot.values:
+        raise HTTPException(status_code=404, detail="Unknown estimation_id.")
+    values = snapshot.values or {}
+    if not values.get("estimate"):
+        raise HTTPException(status_code=409, detail="This run has no estimate yet.")
+    proposal = await build(values["estimate"], values.get("analysis_report"))
+    return GraphProposalResponse(**proposal.model_dump())

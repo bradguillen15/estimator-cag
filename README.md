@@ -440,37 +440,78 @@ exposed without auth. The input guardrails run on the brief, the optional `perso
 injection). Other new settings: `AGENT_SEARCH_DISTANCE_THRESHOLD` (0.6) and `AGENT_RECOVERY_MIN_RELIABILITY` (0.35).
 `uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard` runs both phases from the CLI (billed).
 
-## Estimation graph (session 13 pre-work)
+## Estimation graph (session 13)
 
-The estimation flow re-expressed as a LangGraph `StateGraph` (`app/services/graph/`): a typed shared state with
-accumulator reducers (`budget_matches`, `errors`), five nodes and a conditional exit on the validation status.
+The estimation flow as a multi-agent LangGraph `StateGraph` (`app/services/graph/`) with two human gates, a per-task
+fan-out and retry / timeout / fallback robustness.
 
 ```
-START -> extract_requirements -> classify_components -> search_budgets -> generate_estimate -> validate_and_consolidate -> END
+START -> classifier_agent ==Command==> structure_agent -> human_gate_structure (interrupt #1)
+  -- fan_out_hours --> Send(estimate_task_hours) x N tasks | recover_and_handover (no tasks) | END (rejected)
+  estimate_task_hours -> recover_and_handover (join) ==Command==> analysis_agent
+  -> human_gate_analysis (interrupt #2) -- route_after_gate2 --> proposal_agent -> END | END
+  any LLM / retrieval node, once its retries are exhausted -> fallback (needs_review) -> END
 ```
 
-`extract_requirements` and `classify_components` are structured LLM calls (prompts in `app/prompts/graph/v1/`);
-`search_budgets` runs the agent's vector + rerank search once per component, sequentially; `generate_estimate` and
-`validate_and_consolidate` are deterministic and in engineer-hours (median of the references + 15% contingency, then the
-agent's guardrails), so hours never come from model text. A component without references stays in the estimate at 0h,
-flagged `unbudgeted`, and the run ends `needs_review` (otherwise `validated`).
+- `classifier_agent`: one structured call, returns the complexity and a reformulated brief; hands over with `Command(goto=...)`.
+- `structure_agent`: the session 12 `StructureAgent` (module -> task tree, no hours); its reasoning effort comes from the
+  complexity (`GRAPH_STRUCTURE_EFFORT_BY_COMPLEXITY`).
+- **Gate 1** (`structure_review`): the run pauses with the structure. Resume with
+  `{"approved": bool, "modules": [{"name", "tasks": [{"name", "description"}]}]}` (`approved` defaults to true; `modules`
+  is the edited tree, omit it to accept the proposal). Not approved ends the run with `status = "rejected"`.
+- `estimate_task_hours`: one parallel branch per approved task (`Send`), a deterministic vector lookup
+  (`TaskHoursEstimator.estimate_one`); the keyed `merge_task_hours` reducer keeps one row per `(module, task)`.
+- `recover_and_handover` (join): flags the rows with no match / contradicting analogs / low reliability (the wizard's rules,
+  `services/agent/hours_merge.py`) and runs the session 12 recovery agent ONCE over them, only when something is flagged.
+  Builds the estimate (hours, days = round(hours / 8), grounded ratio, confidence) and hands over to `analysis_agent`.
+- `analysis_agent`: a reliability report (weak points, summary) for an informed review; the grounded ratio is deterministic.
+- **Gate 2** (`final_review`): pauses with the estimate, the report and the errors so far. Resume with
+  `{"validated": bool, "estimate_overrides": {...}, "want_proposal": bool}`; overrides are merged over the estimate and the
+  totals recomputed. `status` becomes `validated` or `needs_review`.
+- `proposal_agent`: a commercial proposal, only when `want_proposal` and `GRAPH_PROPOSAL_ENABLED`.
+
+**Contract change.** `POST /api/v1/estimate/graph` no longer returns a finished estimate: it runs to the first gate and
+returns a run state; the client drives the rest with `resume`. The pre-work response (requirements, components, budget
+matches) is gone.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/v1/estimate/graph` | `{transcript, estimation_id?}` -> `{estimation_id, status, estimate, requirements, components, budget_matches, errors}`. `estimation_id` is the checkpointer `thread_id` (random when omitted). |
+| `POST /api/v1/estimate/graph` | `{transcript, estimation_id?}` -> `GraphRunState` paused at gate 1. `estimation_id` is the checkpointer `thread_id` (random when omitted). |
+| `POST /api/v1/estimate/graph/{id}/resume` | `{decision}` -> the next `GraphRunState` (paused at gate 2, or completed). 409 when nothing is pending (completed or unknown id). |
+| `GET /api/v1/estimate/graph/{id}/state` | The current snapshot, so a client can recover a paused run. 404 for an unknown id. |
+| `POST /api/v1/estimate/graph/{id}/proposal` | Drafts a commercial proposal from the run's estimate. Stateless: the graph is not mutated. 409 without an estimate, 404 for an unknown id or when `GRAPH_PROPOSAL_ENABLED=false`. |
 
-**Off by default**: `GRAPH_ENDPOINT_ENABLED=false` answers 404 (billed LLM calls, no auth). Input guardrails on the
-transcript (400 on a prompt injection); 503 when the graph could not be built at startup.
+`GraphRunState`: `state` (`running` / `paused` / `completed`), `status` (`validated` / `needs_review` / `rejected` / null),
+`pending_gate {gate, estimation_id, payload}`, `complexity`, `structure`, `task_hours`, `estimate`, `analysis_report`,
+`proposal`, `errors`.
+
+**Robustness** (`services/graph/resilience.py`, native LangGraph per node): every attempt of an LLM / retrieval node is
+capped by `GRAPH_NODE_TIMEOUT_SECONDS`; transient failures (`LLMProviderError`, `RetrievalError`, timeouts) are retried with
+exponential backoff (`GRAPH_RETRY_MAX_ATTEMPTS`, `GRAPH_RETRY_INITIAL_INTERVAL`); when retries run out an error handler turns
+the failure into a `Command`: the run goes to the `fallback` node and ends `needs_review` with the error in `errors` (a 200,
+not a 502). A task whose lookup keeps failing degrades to an unmatched row (flagged for recovery) so its siblings continue;
+a failed proposal only records an error and keeps the validated status.
+
+**Off by default**: `GRAPH_ENDPOINT_ENABLED=false` answers 404 on every route (billed LLM calls, no auth). Input guardrails on
+the transcript (400 on a prompt injection); 503 when the graph could not be built at startup.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `GRAPH_ENDPOINT_ENABLED` | `false` | Gates the endpoint; the Postgres checkpointer and the graph are only opened when `true`. |
-| `GRAPH_EXTRACTION_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the extraction node. |
-| `GRAPH_CLASSIFICATION_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the classification node. |
-| `GRAPH_SEARCH_K` | `5` | Budgets returned per component search. |
+| `GRAPH_ENDPOINT_ENABLED` | `false` | Gates the endpoints; the Postgres checkpointer and the graph are only opened when `true`. |
+| `GRAPH_CLASSIFIER_MODEL` | `openai/gpt-4o-mini` | `<provider>/<model>` of the classifier agent. |
+| `GRAPH_ANALYSIS_MODEL` | `openai/gpt-4o` | `<provider>/<model>` of the analysis agent. |
+| `GRAPH_PROPOSAL_MODEL` | `openai/gpt-4o` | `<provider>/<model>` of the proposal agent. |
+| `GRAPH_PROPOSAL_ENABLED` | `true` | Allows the proposal node and `POST /graph/{id}/proposal`. |
+| `GRAPH_STRUCTURE_EFFORT_BY_COMPLEXITY` | `{"low":"low","medium":"medium","high":"high"}` | JSON: reasoning effort of the structure agent per complexity. |
+| `GRAPH_RETRY_MAX_ATTEMPTS` | `3` | Attempts (first included) of an LLM / retrieval node before the fallback. |
+| `GRAPH_RETRY_INITIAL_INTERVAL` | `0.5` | Seconds before the first retry; doubles each time. |
+| `GRAPH_NODE_TIMEOUT_SECONDS` | `120` | Cap on one attempt of a node. |
 | `GRAPH_CHECKPOINTER_CONNECT_TIMEOUT` | `5` | Seconds before an unreachable Postgres fails the checkpointer at startup. |
 | `LOGFIRE_SERVICE_NAME` | `estimator-cag` | Service name of the traces. |
 | `LOGFIRE_TOKEN` | unset | Read by the Logfire SDK: traces are exported only when it is set. |
+
+The graph also reads `AGENT_MODEL`, `AGENT_RECOVERY_MIN_RELIABILITY`, `AGENT_SEARCH_*` and the `TASK_HOURS_*` settings.
+`GRAPH_EXTRACTION_MODEL`, `GRAPH_CLASSIFICATION_MODEL` and `GRAPH_SEARCH_K` (pre-work) were removed.
 
 **Checkpointer.** `AsyncPostgresSaver` on the project Postgres (the DSN is derived from `DATABASE_URL`; it creates its own
 `checkpoints*` tables next to the pgvector ones, `setup()` runs at startup). A failure to open it is logged
@@ -479,9 +520,10 @@ node, plus FastAPI and httpx instrumentation (and LiteLLM when the optional `log
 Nothing is sent without `LOGFIRE_TOKEN`.
 
 ```bash
-# BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Prints status, requirements, components, matches, estimate, errors.
-uv run python scripts/s13/run_graph.py --memory                      # in-memory checkpointer
-LOGFIRE_TOKEN=... uv run python scripts/s13/run_graph.py             # Postgres checkpointer + exported trace
+# BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Runs to gate 1 and prints the pause payload.
+uv run python scripts/s13/run_graph.py --memory                                   # stops at gate 1
+uv run python scripts/s13/run_graph.py --memory --auto-approve --proposal         # plays the human at both gates
+LOGFIRE_TOKEN=... uv run python scripts/s13/run_graph.py --auto-approve           # Postgres checkpointer + exported trace
 ```
 
 ## Project structure

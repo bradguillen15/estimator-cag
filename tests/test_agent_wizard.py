@@ -21,7 +21,8 @@ from app.exceptions import LLMProviderError, RetrievalError
 from app.main import app
 from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
 from app.services.agent.tools import TaskHoursTools
-from app.services.agent.wizard import AgentWizardService, flag_reason
+from app.services.agent.hours_merge import flag_reason
+from app.services.agent.wizard import AgentWizardService
 from tests.test_agent_hours_tools import FakeTaskSearch, _task_hit
 from tests.test_agent_phases import ScriptedProvider, _call, _neighbors, _structure_json, _turn
 
