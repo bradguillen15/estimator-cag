@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
-from app.dependencies import get_catalog
+from app.config import settings
+from app.dependencies import get_catalog, get_graph_deps
 from app.embedding_pipeline.advanced_search_router import router as advanced_search_router
 from app.embedding_pipeline.index_router import router as index_router
 from app.embedding_pipeline.router import router as embeddings_router
@@ -28,27 +29,54 @@ from app.exceptions import (
     UnknownPromptVersionError,
 )
 from app.logging_config import configure_logging
-from app.routers import agent_estimations, estimations, ingestion, rag_estimations, sessions
+from app.observability import configure_logfire
+from app.persistence.checkpointer import open_checkpointer
+from app.routers import agent_estimations, estimations, graph_estimations, ingestion, rag_estimations, sessions
+from app.services.graph.build import build_graph
 
 configure_logging()
 
 logger = structlog.get_logger()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Load the data catalog once and log it; a bad catalog never aborts startup."""
+async def _init_graph(app: FastAPI, stack: AsyncExitStack) -> None:
+    """Open the Postgres checkpointer and compile the estimation graph into ``app.state.graph``.
+
+    Only when ``GRAPH_ENDPOINT_ENABLED``: boot and tests never touch Postgres by default. Any failure is soft (logged,
+    ``app.state.graph`` stays ``None``, the endpoint answers 503), never an aborted startup.
+    """
+    app.state.graph = None
+    if not settings.graph_endpoint_enabled:
+        return
     try:
-        catalog = get_catalog()
-        logger.info(
-            "catalog_loaded",
-            version=catalog.version,
-            sources=len(catalog.sources),
-            included=len(catalog.included_sources()),
+        deps = get_graph_deps()
+        if deps is None:
+            raise RuntimeError("no OpenAI key: embeddings are unavailable")
+        checkpointer = await stack.enter_async_context(
+            open_checkpointer(settings.database_url, settings.graph_checkpointer_connect_timeout)
         )
-    except Exception as exc:
-        logger.error("catalog_load_failed", error=str(exc)[:400])
-    yield
+        app.state.graph = build_graph(deps, checkpointer)
+        logger.info("graph_ready")
+    except Exception as exc:  # noqa: BLE001 - a missing Postgres must not take the whole API down.
+        logger.error("graph_init_failed", error_type=type(exc).__name__, error=str(exc)[:400])
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Load the data catalog and (when enabled) build the estimation graph; neither can abort startup."""
+    async with AsyncExitStack() as stack:
+        try:
+            catalog = get_catalog()
+            logger.info(
+                "catalog_loaded",
+                version=catalog.version,
+                sources=len(catalog.sources),
+                included=len(catalog.included_sources()),
+            )
+        except Exception as exc:
+            logger.error("catalog_load_failed", error=str(exc)[:400])
+        await _init_graph(app, stack)
+        yield
 
 
 app = FastAPI(
@@ -82,9 +110,11 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(RequestContextMiddleware)
+configure_logfire(app)
 app.include_router(estimations.router, prefix="/api/v1")
 app.include_router(rag_estimations.router, prefix="/api/v1")
 app.include_router(agent_estimations.router, prefix="/api/v1")
+app.include_router(graph_estimations.router, prefix="/api/v1")
 app.include_router(sessions.router, prefix="/api/v1")
 app.include_router(ingestion.router)
 app.include_router(embeddings_router)
