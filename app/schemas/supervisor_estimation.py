@@ -1,0 +1,68 @@
+"""HTTP contract of the session 14 supervisor flow: start, resume, read state.
+
+* ``POST /estimate/supervisor``                start; runs to completion, or to the review gate when it trips.
+* ``POST /estimate/supervisor/{id}/resume``    answer the review gate (approve / adjust / reject).
+* ``GET  /estimate/supervisor/{id}/state``     read the current snapshot (a client can recover a paused run after any delay).
+
+``SupervisorRunState.state`` is the technical lifecycle (``paused`` / ``completed``). ``status`` is the business outcome
+(``validated`` / ``needs_review`` / ``rejected``) except while paused, when it is the DERIVED ``awaiting_human_review``: it is
+never stored in the graph state, because the run is genuinely mid-node at that point. Hours are engineer-hours everywhere.
+"""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class SupervisorEstimateRequest(BaseModel):
+    transcript: str = Field(min_length=100, max_length=50_000)
+    estimation_id: str | None = Field(
+        default=None, max_length=128, description="Checkpointer thread id suffix; random when omitted."
+    )
+
+
+class SupervisorResumeRequest(BaseModel):
+    """The human's answer to the review gate. Typed (one gate, three verbs): a typo is a 422, never a silent approval."""
+
+    decision: Literal["approve", "adjust", "reject"]
+    estimate_overrides: dict[str, Any] | None = Field(
+        default=None,
+        description="Fields the reviewer edited, merged over the estimate; only meaningful for 'adjust'. Editing "
+        "`components` recomputes `total_hours`.",
+    )
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class PendingReview(BaseModel):
+    """What a paused run waits for: everything the reviewer needs to decide."""
+
+    gate: str = "low_confidence_review"
+    estimation_id: str
+    reasons: list[str] = Field(default_factory=list, description="Which review triggers fired, in words.")
+    confidence: float | None = None
+    threshold: float | None = None
+    estimate: dict[str, Any] | None = None
+    validation: dict[str, Any] | None = None
+
+
+class SupervisorRunState(BaseModel):
+    """A snapshot of the run: paused for a human, or completed."""
+
+    estimation_id: str
+    state: Literal["paused", "completed"]
+    status: str = Field(description="validated | needs_review | rejected | awaiting_human_review (derived while paused).")
+    pending_review: PendingReview | None = None
+
+    estimate: dict[str, Any] | None = Field(default=None, description="In engineer-hours; see services/graph/supervisor/agents.py.")
+    confidence: float | None = None
+    requirements: list[str] = Field(default_factory=list)
+    components: list[dict[str, Any]] = Field(default_factory=list)
+    budget_matches: list[dict[str, Any]] = Field(default_factory=list)
+    validation: dict[str, Any] | None = None
+    human_decision: dict[str, Any] | None = None
+
+    # Observability the client may ignore: what makes the supervisor's decisions and the agents' privileges inspectable.
+    routing_history: list[dict[str, Any]] = Field(default_factory=list)
+    agent_contributions: list[dict[str, Any]] = Field(default_factory=list)
+    privilege_violations: list[dict[str, Any]] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
