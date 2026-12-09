@@ -134,6 +134,22 @@ class Settings(BaseSettings):
     graph_retry_initial_interval: float = Field(default=0.5, ge=0.0, le=60.0)
     graph_node_timeout_seconds: float = Field(default=120.0, gt=0.0, le=900.0)
     graph_checkpointer_connect_timeout: int = Field(default=5, ge=1, le=60)
+    # Session 14 pre-work: the hand-built supervisor flow (POST /api/v1/estimate/supervisor, 404 when off: billed LLM calls,
+    # no auth here). The supervisor LLM picks the next agent (SUPERVISOR_ROUTER_MODEL) within a step budget
+    # (SUPERVISOR_MAX_STEPS supervisor decisions, then it finishes); the requirements extractor uses
+    # SUPERVISOR_EXTRACTION_MODEL. The review gate pauses the run when the deterministic confidence is below
+    # SUPERVISOR_CONFIDENCE_THRESHOLD, an estimate is out of its historical range, or fewer than
+    # SUPERVISOR_MIN_GROUNDED_RATIO of the components have a precedent. SUPERVISOR_PRIVILEGE_STRICT makes a tool call
+    # outside an agent's allowlist raise instead of being denied and recorded. Retries, timeouts and the checkpointer
+    # reuse the GRAPH_* settings; the checkpointer opens when either graph flag is on.
+    supervisor_endpoint_enabled: bool = False
+    supervisor_router_model: str = "openai/gpt-4o-mini"
+    supervisor_extraction_model: str = "openai/gpt-4o-mini"
+    supervisor_max_steps: int = Field(default=8, ge=1, le=30)
+    supervisor_confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    supervisor_min_grounded_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
+    supervisor_privilege_strict: bool = False
+    supervisor_audit_args_preview_chars: int = Field(default=200, ge=0, le=2000)
     logfire_service_name: str = "estimator-cag"
     app_env: str
     log_level: str

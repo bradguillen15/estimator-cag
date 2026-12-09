@@ -1,0 +1,10 @@
+Estimation state so far:
+- transcript: {{ transcript_chars }} characters
+- requirements: {{ requirements }} extracted
+- components: {{ components }} classified ({{ component_names }})
+- budget_matches: {{ matches }} references covering {{ covered }}/{{ components }} components
+- estimate: {{ "produced" if estimate_produced else "not produced yet" }}
+- validation: {{ "run" if validation_run else "not run yet" }}
+- agents already dispatched: {{ dispatched }}
+
+Which agent must act next?
