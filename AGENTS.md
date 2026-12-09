@@ -114,6 +114,17 @@ start (runs to gate 1), `/{id}/resume` (409 when not paused), `/{id}/state` (404
 (failure = `graph_init_failed`, graph `None`, endpoint 503). The router is gated by `require_graph_endpoint` (404 before body validation) and `get_safe_graph_request` (guardrails).
 `app/observability.py` boots Logfire (idempotent, never raises, exports only with `LOGFIRE_TOKEN`). Run (billed): `scripts/s13/run_graph.py [--memory] [--auto-approve [--proposal]]`.
 
+Supervisor graph (session 14 pre-work, `services/graph/supervisor/` + `routers/supervisor_estimations.py` + `schemas/supervisor_estimation.py`): a second
+compiled graph (`build_supervisor_graph(deps, checkpointer)`), additive to the S13 one. `supervisor` (LLM-decided `SupervisorDecision`, fenced by `SUPERVISOR_MAX_STEPS`, the
+legality guard keyed on `routing_history` and a deterministic fallback ladder) hands over with `Command(goto)` to `requirements_extractor` (two LLM calls, no tools),
+`budget_searcher` (`search_budgets`), `estimate_generator` (deterministic `calculate_estimate`, hours) or `coherence_validator` (`validate_estimate` + deterministic confidence);
+static edges return to the supervisor and `finish` goes to `human_review_gate` (`interrupt()` first, pure `review_reasons`, resume approve | adjust | reject). `privilege.py`
+holds the allowlist and `guarded_dispatch` (the only door to `AgentTools`; a denied call never executes, is logged and recorded in `agent_contributions`; strict mode raises).
+`SupervisorState` extends `EstimationState` with keyed reducers (`routing_history`, `agent_contributions`, `budget_matches`). Everything arrives through `SupervisorDeps`
+(`get_supervisor_deps`); resilience reuses `graph/resilience.py` (`needs_review_handler`). Endpoints `/api/v1/estimate/supervisor[/{id}/resume|/state]` are gated by
+`require_supervisor_endpoint` (`SUPERVISOR_ENDPOINT_ENABLED`, 404 before body validation), thread id `s14:<id>`, status `awaiting_human_review` derived while paused; the lifespan opens ONE
+checkpointer when either graph flag is on and builds each graph in its own try/except (`app.state.supervisor_graph`). Prompts: `app/prompts/supervisor/v1/`. Run (billed): `scripts/s14/run_supervisor.py`.
+
 Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api/v1/sessions` (summaries of
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
 count and `turns`: the typed message, attachment names and estimate of each turn, oldest first, capped by the
@@ -191,7 +202,7 @@ app/
     ├── metadata_extractor.py   # Second LLM call per session turn: extracts + merges ProjectMetadata (JSON)
     ├── ingestion/              # Ingestion pipeline: catalog/ (YAML data catalog) · loaders.py · parsers/ · documents.py · orchestrator.py (IngestionService, ingest_source) · jobs.py (JobsRepository Protocol) · cleaning/ (pandera policy) · pii/ (Presidio + Faker pseudonyms, MappingStore Protocol) · architecture.py (CAG vs RAG helper, CLI)
     ├── agent/                  # Session 12 agent: schemas.py (args, trace, result) · tools.py (flat strict schemas, AgentTools: search_budgets over the retriever, pure calculate/validate) · loop.py (EstimationAgent, the manual loop, shared `run_tool_calls`) · phases.py (StructureAgent, HoursRecoveryAgent) · hours_merge.py (flag + merge rules shared by the wizard and the graph) · wizard.py (AgentWizardService: structure + hybrid hours; TaskHoursTools in tools.py)
-    ├── graph/                  # Session 13 estimation graph: state.py (typed state + reducers) · schemas.py (LLM output models) · estimate.py (pure estimate helpers) · deps.py (GraphDeps) · agents/ (classifier, structure, gates, hours, analysis, proposal nodes) · resilience.py (retry, timeout, fallback) · build.py (build_graph, fan_out_hours, route_after_gate2)
+    ├── graph/                  # Session 13 estimation graph: state.py (typed state + reducers) · schemas.py (LLM output models) · estimate.py (pure estimate helpers) · deps.py (GraphDeps) · agents/ (classifier, structure, gates, hours, analysis, proposal nodes) · resilience.py (retry, timeout, fallback) · build.py (build_graph, fan_out_hours, route_after_gate2) · supervisor/ (session 14: state.py keyed reducers · schemas.py · deps.py SupervisorDeps · privilege.py allowlist + guarded_dispatch + audit · supervisor.py router · agents.py four agents · gate.py review gate · build.py build_supervisor_graph)
     ├── rag/                    # RAG estimate (session 11): augmentation.py (compress + edge-loaded reorder) · hallucination.py (numeric anchor + judge gate) · context_assembler.py (<source> blocks + chunk ids) · estimator.py (RagEstimationService: retrieve → assemble → complete_structured → verify) · citations.py (verify_citations)
     ├── guardrails/             # input.py (injection reject, PII redaction, moderation hook) · output.py (answer structure check)
     ├── cache/                  # base.py (ResponseCache Protocol, key) · redis_cache.py (exact) · semantic.py (redisvl) · factory.py
@@ -206,6 +217,7 @@ scripts/s11/             # session 11 live: build_contradictions.py loads data/t
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
 scripts/s13/             # session 13: run_graph.py runs the estimation graph on a transcript (`--memory` for an in-memory saver, `--auto-approve` plays both gates; BILLED, never in tests)
+scripts/s14/             # session 14 pre-work: run_supervisor.py runs the supervisor graph on a transcript (`--memory`, `--decision approve|adjust|reject` plays the human at the gate; BILLED, never in tests)
 scripts/s12/             # session 12: run_agent.py runs the agent on a transcript from data/transcripts/ and prints the trace (BILLED, never in tests)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
 
