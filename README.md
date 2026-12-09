@@ -418,13 +418,27 @@ A hand-written agent loop (no framework) over the OpenAI Responses API turns a m
 decides per component how many `search_budgets` calls to make (vector + rerank over the corpus), costs them with the
 deterministic `calculate_estimate`, checks with `validate_estimate`, and returns the estimate plus a trace (reasoning
 summary, action, observation per step). Code: `app/services/agent/`; settings `AGENT_MODEL` (default `openai/gpt-5`),
-`AGENT_REASONING_EFFORT` (`medium`), `AGENT_MAX_ITERATIONS` (10, the loop guard), `AGENT_SEARCH_K` (5). There is no HTTP endpoint yet.
+`AGENT_REASONING_EFFORT` (`medium`), `AGENT_MAX_ITERATIONS` (10, the loop guard), `AGENT_SEARCH_K` (5).
 
 ```bash
 # BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Cheap loop debugging first:
 uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-5-mini --effort minimal
 uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt --out docs/session-12-trace-complex.txt
 ```
+
+### The agent in the estimation wizard (session 12 live)
+
+The agent also drives the two wizard steps around the human review gate, as two endpoints under `/api/v1/estimate/agent`:
+
+| Endpoint | What it does |
+|---|---|
+| `POST /structure` | One reasoned turn, no tools, no hours: decomposes a brief (`description`, 20-20000 chars) into modules and tasks. Returns the tree, `confidence`, `reasoning` and the one-step `agent_trace`. |
+| `POST /hours` | HYBRID. The deterministic per-task consensus (`/estimate/tasks/hours`) runs first; only the tasks it could not ground (no match, contradicting neighbours, reliability under `AGENT_RECOVERY_MIN_RELIABILITY`) go to the agent, which reformulates searches over the historical tasks and derives hours with the same deterministic consensus (`derive_task_hours`). Returns the per-task rows, `agent_trace`, `flagged`, `recovered` and `stopped_reason`; the agent is not called when nothing is flagged. |
+
+Both are **off by default**: with `AGENT_ENDPOINT_ENABLED=false` they answer 404, because a billed gpt-5 loop must not be
+exposed without auth. The input guardrails run on the brief, the optional `persona` and every task text (400 on a prompt
+injection). Other new settings: `AGENT_SEARCH_DISTANCE_THRESHOLD` (0.6) and `AGENT_RECOVERY_MIN_RELIABILITY` (0.35).
+`uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard` runs both phases from the CLI (billed).
 
 ## Project structure
 

@@ -102,6 +102,13 @@ class Settings(BaseSettings):
     agent_reasoning_effort: Literal["minimal", "low", "medium", "high"] = "medium"
     agent_max_iterations: int = Field(default=10, ge=1, le=50)
     agent_search_k: int = Field(default=5, ge=1, le=20)
+    # Session 12 live: the agent drives the wizard phases. AGENT_SEARCH_DISTANCE_THRESHOLD is the cosine cutoff of its
+    # task search (looser than TASK_HOURS_DISTANCE_THRESHOLD on purpose: it reformulates where the strict pass found
+    # nothing); AGENT_RECOVERY_MIN_RELIABILITY is the reliability under which a grounded task is also sent to recovery.
+    # AGENT_ENDPOINT_ENABLED gates POST /api/v1/estimate/agent/* (404 when off): a billed gpt-5 loop, no auth here.
+    agent_search_distance_threshold: float = Field(default=0.6, ge=0.0, le=2.0)
+    agent_recovery_min_reliability: float = Field(default=0.35, ge=0.0, le=1.0)
+    agent_endpoint_enabled: bool = False
     app_env: str
     log_level: str
 

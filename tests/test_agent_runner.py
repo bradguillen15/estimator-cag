@@ -47,3 +47,33 @@ def test_dependency_wires_settings(monkeypatch) -> None:  # noqa: ANN001
     assert (agent._model, agent._effort, agent._max_iterations) == (  # noqa: SLF001
         dependencies.settings.agent_model, dependencies.settings.agent_reasoning_effort, dependencies.settings.agent_max_iterations
     )
+
+
+def test_runner_renders_wizard_phases_and_flattens_the_structure() -> None:
+    from app.services.agent.schemas import (
+        AgentModuleNode,
+        AgentStructure,
+        AgentTaskDerivation,
+        AgentTaskHoursRun,
+        AgentTaskNode,
+    )
+
+    runner = _load_runner()
+    structure = AgentStructure(
+        modules=[AgentModuleNode(name="Auth", description=None, tasks=[AgentTaskNode(name="Login", description="JWT"), AgentTaskNode(name="SSO", description=None)])],
+        confidence="medium", reasoning="r",
+    )
+    refs = runner.tasks_from_structure(structure)
+    assert [(r.module, r.task, r.description) for r in refs] == [("Auth", "Login", "JWT"), ("Auth", "SSO", None)]
+
+    text = runner.render_structure(structure, AgentTrace())
+    assert "PHASE 1" in text and "# Auth" in text and "- Login: JWT" in text and "confidence: medium" in text
+
+    run = AgentTaskHoursRun(
+        derivations=[AgentTaskDerivation(module="Auth", task="Login", estimated_hours=50, reliability=0.7, has_match=True),
+                     AgentTaskDerivation(module="Auth", task="SSO", has_match=False)],
+        trace=AgentTrace(), iterations=3,
+    )
+    hours = runner.render_hours(run)
+    assert "PHASE 2" in hours and "Auth / Login: 50h" in hours and "Auth / SSO: unresolved" in hours and "TOTAL (grounded tasks): 50h" in hours
+    assert "grounded no task" in runner.render_hours(AgentTaskHoursRun(trace=AgentTrace(), iterations=1))

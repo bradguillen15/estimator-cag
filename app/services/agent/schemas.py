@@ -49,6 +49,21 @@ class ValidateEstimateArgs(BaseModel):
     total_hours: float
 
 
+class DeriveTaskHoursNeighbor(BaseModel):
+    """One historical analog copied from a ``search_historical_tasks`` item; ``distance`` weights the consensus."""
+
+    estimated_hours: int = Field(ge=0)
+    distance: float = Field(ge=0.0)
+    source_id: int | None = None
+    budget_id: str | None = None
+
+
+class DeriveTaskHoursArgs(BaseModel):
+    module: str = Field(min_length=1)
+    task: str = Field(min_length=1)
+    neighbors: list[DeriveTaskHoursNeighbor]
+
+
 # --- trace ------------------------------------------------------------------------------------------------------
 class AgentStep(BaseModel):
     """One reason -> act -> observe step."""
@@ -99,5 +114,63 @@ class AgentRunResult(BaseModel):
     trace: AgentTrace
     iterations: int = Field(ge=0, description="Responses API round-trips made.")
     stopped_reason: StopReason = "completed"
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+# --- wizard phases (session 12 live) ------------------------------------------------------------------------------
+# Strict-friendly (sent to the provider as a JSON schema): no defaults, "nothing" is an explicit null or empty list.
+class AgentTaskNode(BaseModel):
+    """One task the agent proposes inside a module (structure only, no hours)."""
+
+    name: str = Field(min_length=1)
+    description: str | None = Field(description="One-line scope of the task, or null.")
+
+
+class AgentModuleNode(BaseModel):
+    name: str = Field(min_length=1)
+    description: str | None = Field(description="What this module covers, or null.")
+    tasks: list[AgentTaskNode]
+
+
+class AgentStructure(BaseModel):
+    """Phase 1 output: the module -> task tree, no hours and no sources (those come from the hours step)."""
+
+    modules: list[AgentModuleNode]
+    confidence: Confidence
+    reasoning: str = Field(description="How the decomposition was reasoned.")
+
+
+class AgentTaskRef(BaseModel):
+    """A task the deterministic pass could not ground, handed to the recovery agent with the reason it was flagged."""
+
+    module: str
+    task: str
+    description: str | None = None
+    reason: str
+
+
+class AgentTaskDerivation(BaseModel):
+    """Hours the recovery agent derived (through ``derive_task_hours``) for one flagged task."""
+
+    module: str
+    task: str
+    estimated_hours: int | None = Field(default=None, ge=0)
+    reliability: float | None = Field(default=None, ge=0.0, le=1.0)
+    dispersion: float | None = Field(default=None, ge=0.0)
+    has_match: bool = False
+    neighbors: list[DeriveTaskHoursNeighbor] = Field(default_factory=list, description="The analogs the agent passed.")
+
+
+HoursStopReason = Literal["completed", "max_iterations"]
+
+
+class AgentTaskHoursRun(BaseModel):
+    """Everything the recovery loop produced: the derivations, the trace and why it stopped."""
+
+    derivations: list[AgentTaskDerivation] = Field(default_factory=list)
+    trace: AgentTrace
+    iterations: int = Field(ge=0, description="Responses API round-trips made.")
+    stopped_reason: HoursStopReason = "completed"
     input_tokens: int = 0
     output_tokens: int = 0
