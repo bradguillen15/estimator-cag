@@ -66,4 +66,4 @@ Uncommitted (the orchestrator commits). Route: delegated direct, one writer.
 
 ## Next step
 
-Orchestrator: review, commit per work unit, update `.env.example` (AI_SERVICE_TOKEN), then the user runs check 4 (billed estimate) from the UI.
+Committed: `803d5f2` feat (service token + Vite dev proxy), `4a7625c` feat (gateway + compose), `e5b6c19` docs, `0c3f289` chore (`.env.example`). PR base `session-14/live`. The user runs check 4 (billed estimate) from the UI at http://localhost:3000.
