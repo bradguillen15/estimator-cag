@@ -1,12 +1,53 @@
-# Local development only. `pnpm dev` starts Redis Stack when a cache flag is enabled (RediSearch is
-# needed by the semantic cache; the exact cache works with it too) and always starts Postgres
-# (ingestion jobs + pseudonym mappings + the session 8 vector store: pgvector image, `vector` enabled by migration 0002).
-# The `estimator` API container is opt-in (profile "api"): `docker compose --profile api up -d --build estimator`.
+# Full stack (session 15): `AI_SERVICE_TOKEN=... docker compose up --build` starts everything.
+#
+#   host :3000 -> gateway (nginx: UI + reverse proxy, adds X-Service-Token)
+#                   -> ai-service (FastAPI, internal network only)
+#                        -> estimator-postgres (pgvector) and redis (redis-stack)
+#
+# The gateway is the ONLY service with `ports:`. Everything else is reachable by service name inside the compose
+# network. To debug from the host (Postgres :5433, Redis :6379, which `pnpm dev` also uses) add the override:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# Redis Stack is needed by the semantic cache (RediSearch); the exact cache works with it too. Postgres runs the
+# ingestion jobs, pseudonym mappings, the vector store and the graph checkpointer (`vector` enabled by migration 0002).
 services:
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    ports:
+      - "3000:80"
+    environment:
+      # Required: compose aborts with this message when it is missing. Substituted into nginx at start.
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?set AI_SERVICE_TOKEN (shared secret between the gateway and the AI service)}
+    depends_on:
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/gateway-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # NO `ports:` ON PURPOSE: host :8000 must stay closed (docs/deployment-local.md, check 3).
+  ai-service:
+    build: .
+    env_file: .env
+    environment:
+      # Inside the compose network the backing services are reached by service name, not localhost.
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql+psycopg://estimator:estimator@estimator-postgres:5432/estimator
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?set AI_SERVICE_TOKEN (shared secret between the gateway and the AI service)}
+    depends_on:
+      estimator-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    # Healthcheck lives in the image (HEALTHCHECK in Dockerfile).
+
   redis:
     image: redis/redis-stack-server:latest
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -17,8 +58,6 @@ services:
 
   estimator-postgres:
     image: pgvector/pgvector:pg16
-    ports:
-      - "5433:5432"
     environment:
       POSTGRES_USER: estimator
       POSTGRES_PASSWORD: estimator
@@ -41,24 +80,6 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
-
-  estimator:
-    profiles: ["api"]
-    build: .
-    env_file: .env
-    environment:
-      # Inside the compose network the backing services are reached by service name, not localhost.
-      REDIS_URL: redis://redis:6379/0
-      DATABASE_URL: postgresql+psycopg://estimator:estimator@estimator-postgres:5432/estimator
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./app:/app/app
-      - ./data:/app/data
-      - ./scripts:/app/scripts
-    depends_on:
-      estimator-postgres:
-        condition: service_healthy
 
 volumes:
   redis-data:

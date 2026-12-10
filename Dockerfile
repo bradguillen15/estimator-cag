@@ -1,5 +1,5 @@
-# API image (session 7). Optional: local development runs the API on the host with `pnpm dev`;
-# this image exists so scripts like compare.py can also run inside a container.
+# AI service image (FastAPI). Used by the `ai-service` service of docker-compose.yml (session 15); local development
+# still runs the API on the host with `pnpm dev`. On start it applies the Alembic migrations, then serves on :8000.
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
 
 WORKDIR /app
@@ -16,4 +16,10 @@ COPY data ./data
 COPY scripts ./scripts
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# stdlib probe (no curl in the slim image). /health is the only route open without the service token.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+
+# Migrations first; `exec` keeps uvicorn as PID 1 so it receives SIGTERM from `docker compose stop`.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

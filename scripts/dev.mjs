@@ -13,6 +13,12 @@ const PROCESSES = [
   { name: 'web', color: 35, command: 'pnpm', args: ['--filter', 'estimator-web', 'dev'] },
 ]
 
+// Dev uses the base stack plus the override that publishes Redis (6379) and Postgres (5433) to the host.
+const COMPOSE_FILES = ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.dev.yml']
+// docker-compose.yml requires AI_SERVICE_TOKEN (gateway + ai-service). Only redis/postgres start here, so a placeholder
+// is enough to let compose interpolate the file; a real value in the env or `.env` still wins.
+const COMPOSE_ENV = { ...process.env, AI_SERVICE_TOKEN: process.env.AI_SERVICE_TOKEN ?? 'dev-not-used' }
+
 const children = []
 let stopping = false
 let redisStartedHere = false
@@ -45,8 +51,9 @@ function startRedis() {
     return
   }
   process.stdout.write(`${REDIS_LABEL} starting Redis via Docker…\n`)
-  const result = spawnSync('docker', ['compose', 'up', '-d', '--wait', 'redis'], {
+  const result = spawnSync('docker', [...COMPOSE_FILES, 'up', '-d', '--wait', 'redis'], {
     stdio: 'ignore',
+    env: COMPOSE_ENV,
     shell: process.platform === 'win32',
   })
   if (result.status === 0) {
@@ -61,13 +68,14 @@ function stopRedis() {
   if (!redisStartedHere) return
   redisStartedHere = false
   process.stdout.write(`${REDIS_LABEL} stopping…\n`)
-  spawnSync('docker', ['compose', 'stop', 'redis'], { stdio: 'ignore', shell: process.platform === 'win32' })
+  spawnSync('docker', [...COMPOSE_FILES, 'stop', 'redis'], { stdio: 'ignore', env: COMPOSE_ENV, shell: process.platform === 'win32' })
 }
 
 function startPostgres() {
   process.stdout.write(`${POSTGRES_LABEL} starting Postgres via Docker…\n`)
-  const result = spawnSync('docker', ['compose', 'up', '-d', '--wait', 'estimator-postgres'], {
+  const result = spawnSync('docker', [...COMPOSE_FILES, 'up', '-d', '--wait', 'estimator-postgres'], {
     stdio: 'ignore',
+    env: COMPOSE_ENV,
     shell: process.platform === 'win32',
   })
   if (result.status !== 0) {
@@ -94,7 +102,7 @@ function stopPostgres() {
   if (!postgresStartedHere) return
   postgresStartedHere = false
   process.stdout.write(`${POSTGRES_LABEL} stopping…\n`)
-  spawnSync('docker', ['compose', 'stop', 'estimator-postgres'], { stdio: 'ignore', shell: process.platform === 'win32' })
+  spawnSync('docker', [...COMPOSE_FILES, 'stop', 'estimator-postgres'], { stdio: 'ignore', env: COMPOSE_ENV, shell: process.platform === 'win32' })
 }
 
 function pipeWithPrefix(stream, target, label) {

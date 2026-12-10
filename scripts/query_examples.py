@@ -10,10 +10,9 @@ answer 409 and are skipped, so re-running it never duplicates data. Real, billed
 
 Usage::
 
-    # API container (compose profile "api"), schema migrated:
-    docker compose --profile api up -d --build estimator
-    docker compose run --rm estimator alembic upgrade head
-    docker compose run --rm estimator python scripts/query_examples.py
+    # Compose stack (the ai-service migrates on start; it needs the service token):
+    AI_SERVICE_TOKEN=... docker compose up -d --build   # the `ai-service` applies the migrations on start
+    docker compose exec ai-service python scripts/query_examples.py
 
     # or from the host, with the API on 127.0.0.1:8000 (pnpm dev):
     uv run python scripts/query_examples.py
@@ -34,7 +33,7 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS_PATH = ROOT / "data" / "budgets_sample.json"
 
-CANDIDATE_BASE_URLS = ("http://127.0.0.1:8000", "http://estimator:8000")
+CANDIDATE_BASE_URLS = ("http://127.0.0.1:8000", "http://ai-service:8000")
 
 # Five angles on the same corpus (see the session 8 exercise statement).
 QUERIES: list[tuple[str, str]] = [
@@ -111,7 +110,9 @@ def run_queries(client: httpx.Client, base_url: str) -> None:
 
 
 def main() -> int:
-    with httpx.Client(timeout=120.0) as client:
+    # Inside the compose network the AI service requires the shared token (already in the container env).
+    token_headers = {"X-Service-Token": os.environ["AI_SERVICE_TOKEN"]} if os.environ.get("AI_SERVICE_TOKEN") else {}
+    with httpx.Client(timeout=120.0, headers=token_headers) as client:
         base_url = resolve_base_url(client)
         print(f"Estimator API: {base_url}")
         ingest_corpus(client, base_url)

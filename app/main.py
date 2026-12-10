@@ -32,6 +32,7 @@ from app.exceptions import (
 from app.logging_config import configure_logging
 from app.observability import configure_logfire
 from app.persistence.checkpointer import open_checkpointer
+from app.security import ServiceTokenMiddleware
 from app.routers import (
     agent_estimations,
     estimations,
@@ -144,6 +145,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(RequestContextMiddleware)
+if settings.ai_service_token:
+    # Added last = outermost: an unauthenticated request is rejected before any other middleware or route runs.
+    app.add_middleware(ServiceTokenMiddleware, token=settings.ai_service_token)
 configure_logfire(app)
 app.include_router(estimations.router, prefix="/api/v1")
 app.include_router(rag_estimations.router, prefix="/api/v1")

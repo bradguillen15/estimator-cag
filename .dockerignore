@@ -1,8 +1,10 @@
 .env
+.env.*
 .venv
 .git
-node_modules
-web
+**/node_modules
+web/dist
+web/coverage
 evals
 tests
 docs
@@ -11,5 +13,7 @@ odd
 .claude
 **/__pycache__
 .coverage
+.pytest_cache
 htmlcov
 coverage
+output_examples.txt

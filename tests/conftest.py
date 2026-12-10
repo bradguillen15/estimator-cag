@@ -10,6 +10,8 @@ os.environ.update(
         "ANTHROPIC_API_KEY": "test-key",
         "APP_ENV": "development",
         "LOG_LEVEL": "WARNING",
+        # The service-token guard is opt-in; a developer .env must not switch it on for the suite.
+        "AI_SERVICE_TOKEN": "",
         # Optional features off regardless of the developer's .env; tests opt in explicitly.
         "MODERATION_ENABLED": "false",
         "CACHE_ENABLED": "false",

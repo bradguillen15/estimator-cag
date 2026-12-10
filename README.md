@@ -52,6 +52,15 @@ pnpm build                   # builds web/dist
 uv run uvicorn app.main:app  # serves the API and the UI at /
 ```
 
+Containerised full stack (session 15): one command, only the gateway publishes a port.
+
+```bash
+docker compose up --build    # needs AI_SERVICE_TOKEN (and the provider keys) in .env
+```
+
+The UI is then at **http://localhost:3000** (nginx gateway, which proxies to the internal `ai-service` and adds the
+`X-Service-Token`). Checks and troubleshooting: [`docs/deployment-local.md`](docs/deployment-local.md).
+
 ## Configuration
 
 Everything is set in `.env`; [`.env.example`](.env.example) lists every option with its default.
@@ -246,19 +255,12 @@ directly and is mounted without `/api/v1`.
 `scripts/query_examples.py` ingests the whole sample corpus (idempotent: 409s are skipped; 17 budgets → 60
 chunks) and runs five queries (direct match, reformulation, out of domain, ambiguous, very specific), printing
 the top-5 with `chunk_id`, distance, `chunk_type` and a content preview. Real, billed embedding calls. Its output
-against the sample corpus is in [`output_examples.txt`](output_examples.txt). Inside the container (the API
-service is opt-in, compose profile `api`; it reads `.env` and mounts `app/`, `data/` and `scripts/`):
+against the sample corpus is in [`output_examples.txt`](output_examples.txt). Inside the container (the compose stack, see [`docs/deployment-local.md`](docs/deployment-local.md); the `ai-service`
+migrates on start and the script reads the service token from the container env):
 
 ```bash
-docker compose --profile api up -d --build estimator
-```
-
-```bash
-docker compose run --rm estimator alembic upgrade head
-```
-
-```bash
-docker compose run --rm estimator python scripts/query_examples.py
+AI_SERVICE_TOKEN=... docker compose up -d --build
+docker compose exec ai-service python scripts/query_examples.py
 ```
 
 From the host, with the API running (`pnpm dev`): `uv run python scripts/query_examples.py`.
@@ -302,7 +304,7 @@ It is an **expression index**, so `PostgresChunkStore.search` orders by the same
 
 `estimator-postgres` in `docker-compose.yml` carries build-tuning flags (`shm_size`, `shared_buffers`,
 `maintenance_work_mem`, `max_parallel_maintenance_workers`). They are conservative dev values; in production they
-scale with the host RAM. Recreate the container after pulling them: `docker compose up -d estimator-postgres`.
+scale with the host RAM. Recreate the container after pulling them: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d estimator-postgres`.
 
 Measurement and maintenance tools live in `scripts/s08/` (dev tools, never part of pytest or CI). Run them from the
 repo root with the schema migrated (`uv run alembic upgrade head`) and `OPENAI_API_KEY` set. Those that embed the
@@ -626,6 +628,7 @@ data/           # ingestion catalog, seed files and budgets_sample.json (embeddi
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
 evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
+gateway/        # nginx gateway image (serves web/dist, proxies the API, injects the service token)
 scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed), s14/ (supervisor runner, billed; failure_modes/ reproductions)
 docs/           # architecture diagrams, screenshots, sample descriptions
 ```

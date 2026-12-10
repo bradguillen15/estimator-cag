@@ -140,6 +140,10 @@ Every session turn emits one `turn_observed` log event and returns the same meas
 (`TurnObservation`: tokens, cost, latency, memory sizes; also `last_observation` on the session detail), so a
 stress runner needs no log parsing.
 
+Containerised deployment (session 15, `docker-compose.yml`, `docs/deployment-local.md`): `gateway` (nginx, the only published port, `:3000`) serves `web/dist`,
+proxies the API paths to `ai-service` (the root `Dockerfile`: `alembic upgrade head` then uvicorn, `HEALTHCHECK` on `/health`, no `ports:`) and injects
+`X-Service-Token`; Postgres and Redis keep their names/volumes and publish nothing (`docker-compose.dev.yml` adds 5433/6379 for `pnpm dev`, which `scripts/dev.mjs` passes).
+
 Everything in this document exists to keep that flow easy to extend (more providers, more endpoints,
 more context sources) **without rewriting it**.
 
@@ -167,6 +171,7 @@ uv run uvicorn app.main:app --reload       # run API (http://127.0.0.1:8000/docs
 uv run alembic upgrade head                # migrate Postgres (pnpm dev already does it; Postgres runs in Docker)
 uv run python -m spacy download es_core_news_md   # PII model, not a declared dependency (see §7)
 uv run python scripts/ingestion/demo_cleaning.py  # demos: also demo_pii.py
+docker compose up --build                  # full stack in containers (session 15): gateway on :3000 only; needs AI_SERVICE_TOKEN in .env (docs/deployment-local.md)
 pnpm preflight                             # ingestion pre-flight: packages, spaCy model, seed data, catalog, API, Postgres
 uv run python -m evals.stress.run --help   # CAG stress runner: REAL, billed LLM calls (results: evals/stress/REPORT.md)
 pnpm dev:web                               # run UI only (http://localhost:5173, proxies /api → :8000)
@@ -192,6 +197,7 @@ app/
 ├── dependencies.py      # FastAPI Depends providers (get_estimation_service) — overridable in tests
 ├── exceptions.py        # Domain errors (EstimationError → PromptTemplateError / LLMProviderError)
 ├── logging_config.py    # Structlog dual config (console / JSON) + cost helper
+├── security.py          # ServiceTokenMiddleware: optional X-Service-Token guard (AI_SERVICE_TOKEN), /health stays open
 ├── observability.py     # Logfire boot (idempotent, never raises; exports only with LOGFIRE_TOKEN)
 ├── prompts/             # Jinja2 templates + loader (estimation/<version>/, metadata/<version>/)
 ├── routers/             # HTTP layer: parse, validate, delegate, map errors to status codes
@@ -216,6 +222,7 @@ app/
 
 app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); session 12 live: agent_retrieval (HistoricalTaskSearcher for the agent); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories, checkpointer.py: the graph's AsyncPostgresSaver); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
+gateway/                 # Session 15: Dockerfile (pnpm build -> nginx) + nginx.conf.template (UI, API proxy, token injection, SSE-safe). Only service with a host port in docker-compose.yml (docker-compose.dev.yml publishes Redis/Postgres for `pnpm dev`)
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
 scripts/s08/             # session 8 live: HNSW measurement/maintenance tools (billed embeddings, never in CI) + sql/ snippets
@@ -269,6 +276,7 @@ patch around it.
 | Input guardrails | `services/guardrails/input.py` | Run in the `get_safe_request` dependency (see §5.1), never inside a streaming handler |
 | DB access | `app/persistence/` | `sqlalchemy` / `psycopg` / `asyncpg` / `pgvector` imported only there; services see the `JobsRepository` / `MappingStore` / `ChunkStore` Protocols. The vector store is async (asyncpg, URL derived from `DATABASE_URL`); Alembic and the session 6 repositories stay sync |
 | Tracing (Logfire) | `observability.py` + `logfire.span` in `services/graph/agents/` | Booted once from `main.py`; failures are swallowed. `LOGFIRE_TOKEN` is read by the SDK itself, never by app code |
+| Service token (gateway -> AI service) | `security.py` + `gateway/nginx.conf.template` | `AI_SERVICE_TOKEN` set = every request except `GET /health` needs a matching `X-Service-Token` (401, `hmac.compare_digest`); nginx injects it and overwrites any client value. Unset = no check (`pnpm dev`, tests). Never log it |
 | Env vars & secrets | `config.py` | `os.getenv` anywhere else is a bug |
 
 ---
