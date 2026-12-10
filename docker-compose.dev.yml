@@ -1,0 +1,11 @@
+# Development override: publishes the backing services to the host so `pnpm dev` (API on the host) can use them.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d redis estimator-postgres
+# `scripts/dev.mjs` always passes both files. Never use this override for the deployment checks: it opens host ports.
+services:
+  redis:
+    ports:
+      - "6379:6379"
+
+  estimator-postgres:
+    ports:
+      - "5433:5432"

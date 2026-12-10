@@ -1,0 +1,48 @@
+# Rendered by the nginx image entrypoint (envsubst, only ${AI_SERVICE_TOKEN}).
+# Static UI + reverse proxy to the internal AI service. The service token is added HERE, server-side, so it never
+# reaches the browser; a token sent by the client is overwritten by the same directive.
+
+upstream ai_service {
+    server ai-service:8000;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+
+    # Estimates accept PDF/.docx attachments.
+    client_max_body_size 25m;
+
+    # Gateway liveness (does not touch the AI service).
+    location = /gateway-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Every API path the FastAPI app mounts: /api/v1/*, /health, /docs + /openapi.json, /embeddings*, /search*,
+    # /estimate/* (tasks/hours, graph, agent, supervisor, rag...). Exact-prefix regex keeps the SPA fallback for the rest.
+    location ~ ^/(api/|health$|docs|redoc|openapi\.json$|embeddings|search|estimate) {
+        proxy_pass http://ai_service;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Overwrites any X-Service-Token the client sent.
+        proxy_set_header X-Service-Token "${AI_SERVICE_TOKEN}";
+
+        # SSE (/estimate/stream) and slow LLM calls.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    location / {
+        try_files $uri /index.html;
+    }
+}
