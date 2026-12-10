@@ -14,7 +14,9 @@ from app.services.graph.supervisor.schemas import (
     ComponentModel,
     RequirementsExtraction,
     SupervisorDecision,
+    SynthesisNarrative,
 )
+from app.services.graph.supervisor.store import InMemoryEstimateStore
 
 TRANSCRIPT = "Necesitamos un backend para pedidos y una app móvil para los clientes. " * 3
 LADDER = ["requirements_extractor", "budget_searcher", "estimate_generator", "coherence_validator", "finish"]
@@ -32,11 +34,13 @@ class ScriptedProvider:
         components: list[tuple[str, str]] | None = None,
         router_error: Exception | None = None,
         extraction_failures: int = 0,
+        synthesis_error: Exception | None = None,
     ) -> None:
         self.route = list(LADDER if route is None else route)
         self.components = components if components is not None else [("Orders backend", "backend"), ("Mobile app", "mobile")]
         self.router_error = router_error
         self.extraction_failures = extraction_failures
+        self.synthesis_error = synthesis_error
         self.calls: list[tuple[str, str, str | None]] = []  # (schema, user prompt, model)
 
     def complete_structured(
@@ -55,6 +59,10 @@ class ScriptedProvider:
             return RequirementsExtraction(requirements=["Order management backend", " ", "Customer mobile app"])
         if schema is ComponentClassification:
             return ComponentClassification(components=[ComponentModel(name=n, category=c) for n, c in self.components])
+        if schema is SynthesisNarrative:
+            if self.synthesis_error:
+                raise self.synthesis_error
+            return SynthesisNarrative(assumptions=["Scope stays closed", " "], open_questions=["Is the legacy interface documented?"])
         raise AssertionError(f"unexpected schema {schema}")
 
     def count(self, schema_name: str) -> int:
@@ -106,6 +114,10 @@ def make_deps(provider: ScriptedProvider | None = None, tools: FakeTools | None 
     }
     values.update(overrides)
     return SupervisorDeps(**values)
+
+
+def make_store() -> InMemoryEstimateStore:
+    return InMemoryEstimateStore()
 
 
 def make_graph(deps: SupervisorDeps | None = None) -> Any:

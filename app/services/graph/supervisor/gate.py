@@ -1,11 +1,14 @@
 """Human-in-the-loop: pause when the estimate is not trustworthy enough to ship.
 
 The S13 gates pause unconditionally at fixed points; this one pauses on a SIGNAL, so the graph runs unattended when the numbers
-are well grounded and stops for a person exactly when they are not. Three triggers (one is enough), all in ``review_reasons``:
+are well grounded and stops for a person exactly when they are not. Four triggers (one is enough), all in ``review_reasons``:
 
 1. the deterministic confidence is below ``SUPERVISOR_CONFIDENCE_THRESHOLD``,
 2. a component's estimate falls outside the range its historical references imply (``out_of_range``),
-3. fewer than ``SUPERVISOR_MIN_GROUNDED_RATIO`` of the components have any precedent (``grounded_components``).
+3. fewer than ``SUPERVISOR_MIN_GROUNDED_RATIO`` of the components have any precedent (``grounded_components``),
+4. an irreversible save is queued (``persist_requested``, session 14 live): the pause itself authorizes the write, so with
+   ``SUPERVISOR_PERSISTENCE_ENABLED`` the gate always pauses. A divergence between the two competing estimators is not a trigger
+   of its own: it lowers the confidence (trigger 1), so the threshold stays the single knob.
 
 ``coherence_validator`` writes the FACTS, this module owns the VERDICT, so a threshold moves by configuration without touching
 the validator. A fact the validator never wrote (``None``: the run finished before validation) is "not evaluated", not a
@@ -51,6 +54,9 @@ def review_reasons(state: SupervisorState, *, confidence_threshold: float, min_g
     grounded = state.get("grounded_components")
     if total and grounded is not None and grounded / total < min_grounded_ratio:
         reasons.append(f"only {grounded}/{total} components have any precedent in the historical budgets")
+
+    if state.get("persist_requested"):
+        reasons.append("an irreversible save_estimate is queued; the human decision at this gate authorizes the write")
 
     return reasons
 
@@ -99,6 +105,8 @@ async def human_review_gate(state: SupervisorState, deps: SupervisorDeps) -> dic
             "threshold": deps.confidence_threshold,
             "estimate": state.get("estimate"),
             "validation": state.get("validation"),
+            "divergence": state.get("divergence"),
+            "persist_requested": bool(state.get("persist_requested")),
             "routing_history": state.get("routing_history") or [],
         }
     )

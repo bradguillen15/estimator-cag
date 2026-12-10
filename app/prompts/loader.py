@@ -458,7 +458,7 @@ def render_graph_proposal_prompt(
 # Version of the session 14 supervisor prompts (app/prompts/supervisor/<version>/): router, extraction, classification.
 SUPERVISOR_PROMPT_VERSION = "v1"
 
-_SUPERVISOR_TAG_RE = re.compile(r"<(/?)\s*(transcript|requirements)\b", re.IGNORECASE)
+_SUPERVISOR_TAG_RE = re.compile(r"<(/?)\s*(transcript|requirements|facts)\b", re.IGNORECASE)
 
 
 @lru_cache
@@ -517,4 +517,30 @@ def render_supervisor_classification_prompt(requirements: Sequence[str], version
     environment = _supervisor_environment(version)
     system = environment.get_template("classify_system.j2").render().strip()
     user = environment.get_template("classify_user.j2").render(requirements=[_supervisor_line(r) for r in requirements])
+    return system, user.strip()
+
+
+def render_supervisor_synthesis_prompt(
+    *,
+    low: float,
+    high: float,
+    spread: float,
+    ratio: float,
+    level: str,
+    proposals: Sequence[Mapping[str, Any]],
+    components: Sequence[Mapping[str, Any]],
+    version: str = SUPERVISOR_PROMPT_VERSION,
+) -> tuple[str, str]:
+    """``(system, user)`` of the competition synthesizer: only numbers the arithmetic already produced plus component names."""
+    environment = _supervisor_environment(version)
+    system = environment.get_template("synthesize_system.j2").render().strip()
+    user = environment.get_template("synthesize_user.j2").render(
+        low=low,
+        high=high,
+        spread=spread,
+        ratio=ratio,
+        level=level,
+        proposals=[{"stance": str(p.get("stance")), "total_hours": p.get("total_hours")} for p in proposals],
+        components=[{**row, "name": _supervisor_line(row.get("name", "?"))[:80]} for row in components],
+    )
     return system, user.strip()

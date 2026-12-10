@@ -7,6 +7,7 @@ agent                      tools (``privilege.AGENT_PRIVILEGES``)
 ``budget_searcher``         ``search_budgets``
 ``estimate_generator``      ``calculate_estimate`` (deterministic: median reference + 15% contingency)
 ``coherence_validator``     ``validate_estimate`` plus a deterministic confidence score
+``persistence_agent``       ``save_estimate`` (session 14 live; sandboxed, after the gate, ``sandbox.py``)
 =========================  =====================================================
 
 Every tool call goes through ``guarded_dispatch``, never ``deps.tools`` directly; the contributions an agent collects are
@@ -19,6 +20,11 @@ The estimate shape (engineer-hours)::
      "total_hours", "contingency_factor", "summary"}
 
 The validator writes FACTS (``confidence``, ``out_of_range``, ``grounded_components``); the gate owns the verdict.
+
+Session 14 live, both behind flags carried by ``SupervisorDeps``: with ``competition_enabled`` the estimate step also runs the
+competition (``competition.py``) and attaches ``range`` / ``assumptions`` / ``open_questions`` to the estimate, and the validator
+subtracts ``divergence_penalty * ratio`` from the confidence; with ``persistence_enabled`` the validator raises the
+``persist_requested`` fact (the gate then always pauses) and ``persistence_agent`` runs after an approving gate.
 """
 
 import asyncio
@@ -29,8 +35,10 @@ import logfire
 import structlog
 
 from app.prompts.loader import render_supervisor_classification_prompt, render_supervisor_extraction_prompt
+from app.services.graph.supervisor.competition import run_competition
 from app.services.graph.supervisor.deps import SupervisorDeps
 from app.services.graph.supervisor.privilege import guarded_dispatch, record_model_action
+from app.services.graph.supervisor.sandbox import PERSISTENCE_AGENT, SAVE_ESTIMATE_TOOL, ActionRequest, execute_guarded
 from app.services.graph.supervisor.schemas import ComponentClassification, RequirementsExtraction
 from app.services.graph.supervisor.state import BudgetMatch, Component, SupervisorState
 
@@ -176,7 +184,59 @@ async def estimate_generator(state: SupervisorState, deps: SupervisorDeps) -> di
             "summary": result.get("summary"),
         }
         log.info("supervisor_agent_estimate_generator", components=len(costed), total_hours=estimate["total_hours"])
-        return {"estimate": estimate, "agent_contributions": [contribution]}
+        update: dict[str, Any] = {"estimate": estimate, "agent_contributions": [contribution]}
+        if deps.competition_enabled:
+            update = await _compete(state, deps, update, step=step, estimation_id=estimation_id)
+        return update
+
+
+async def _compete(
+    state: SupervisorState, deps: SupervisorDeps, update: dict[str, Any], *, step: int, estimation_id: str | None
+) -> dict[str, Any]:
+    """Run the two-stance competition over the evidence the base estimate used and fold its result into ``update``.
+
+    The estimate stays the deterministic point estimate (the validator reads the same shape); the competition adds the RANGE
+    (conservative vs aggressive total, never their average) and the synthesizer's assumptions and open questions. The divergence
+    goes to the state as a FACT for the validator.
+    """
+    with logfire.span("agent: estimate_generator (competition)"):
+        result = await run_competition(state.get("components") or [], state.get("budget_matches") or [], deps)
+        synthesis, divergence, proposals = result["synthesis"], result["divergence"], result["proposals"]
+        estimate = {
+            **update["estimate"],
+            "range": {"low": synthesis.get("low"), "high": synthesis.get("high")},
+            "assumptions": synthesis.get("assumptions") or [],
+            "open_questions": synthesis.get("open_questions") or [],
+        }
+        rows = [
+            record_model_action(
+                "estimate_generator",
+                f"competition_{proposal['stance']}",
+                step=step,
+                estimation_id=estimation_id,
+                summary=f"{proposal['stance']} total = {proposal['total_hours']}h (p{int(proposal['percentile'] * 100)} + {int(proposal['contingency'] * 100)}%)",
+            )
+            for proposal in proposals
+        ]
+        rows.append(
+            record_model_action(
+                "estimate_generator",
+                "competition_synthesis",
+                step=step,
+                estimation_id=estimation_id,
+                model=deps.extraction_model,
+                summary=f"range {synthesis.get('low')}..{synthesis.get('high')}h, divergence {divergence['ratio']} ({divergence['level']}), "
+                f"narrative {synthesis.get('narrative')}",
+            )
+        )
+        return {
+            **update,
+            "estimate": estimate,
+            "proposals": proposals,
+            "divergence": divergence,
+            "synthesis": synthesis,
+            "agent_contributions": [*update["agent_contributions"], *rows],
+        }
 
 
 def confidence_score(grounded: int, total: int, issues: int) -> float:
@@ -187,6 +247,18 @@ def confidence_score(grounded: int, total: int, issues: int) -> float:
     """
     ratio = grounded / total if total else 0.0
     return round(max(0.0, min(1.0, _BASE_CONFIDENCE * ratio - _ISSUE_PENALTY * issues)), 3)
+
+
+def apply_divergence_penalty(confidence: float, divergence: dict[str, Any] | None, penalty: float) -> float:
+    """Fold the estimators' disagreement into the confidence the gate reads: ``confidence - penalty * min(ratio, 1)``.
+
+    Pure. No divergence (competition off) or a zero ratio leaves the confidence untouched, so the pre-work path is unchanged.
+    A wide spread is structural uncertainty the grounding cannot see, so it must be able to trip the gate on its own.
+    """
+    ratio = float((divergence or {}).get("ratio") or 0.0)
+    if ratio <= 0.0:
+        return confidence
+    return round(max(0.0, min(1.0, confidence - penalty * min(ratio, 1.0))), 3)
 
 
 async def coherence_validator(state: SupervisorState, deps: SupervisorDeps) -> dict[str, Any]:
@@ -218,7 +290,7 @@ async def coherence_validator(state: SupervisorState, deps: SupervisorDeps) -> d
         if result.get("error"):
             # No verdict from the tool: the estimate is unvouched, so confidence is 0 and the gate sends it to a human.
             message = f"estimate validation failed: {str(result.get('summary') or result['error'])[:160]}"
-            return {
+            failed: dict[str, Any] = {
                 "status": "needs_review",
                 "validation": result,
                 "confidence": 0.0,
@@ -227,9 +299,14 @@ async def coherence_validator(state: SupervisorState, deps: SupervisorDeps) -> d
                 "errors": [message],
                 "agent_contributions": [contribution],
             }
+            if deps.persistence_enabled:
+                failed["persist_requested"] = True
+            return failed
 
         issues = list(result.get("issues") or [])
-        confidence = confidence_score(grounded, len(components), len(issues))
+        confidence = apply_divergence_penalty(
+            confidence_score(grounded, len(components), len(issues)), state.get("divergence"), deps.divergence_penalty
+        )
         log.info(
             "supervisor_agent_coherence_validator", issues=len(issues), confidence=confidence, grounded=grounded, total=len(components)
         )
@@ -243,4 +320,30 @@ async def coherence_validator(state: SupervisorState, deps: SupervisorDeps) -> d
         }
         if issues:
             update["errors"] = issues
+        if deps.persistence_enabled:
+            update["persist_requested"] = True  # an irreversible write is queued: the gate must pause to authorize it
         return update
+
+
+async def persistence_agent(state: SupervisorState, deps: SupervisorDeps) -> dict[str, Any]:
+    """Save the estimate: the ONLY write in the system, and it goes through the sandbox (``sandbox.execute_guarded``).
+
+    It runs after the gate. The write is IRREVERSIBLE, so the guard defers it unless the state records a human approve/adjust:
+    the gate's pause IS the authorization, and a rejected (or never reviewed) estimate is never saved. A denied or deferred
+    attempt is audited and leaves ``saved = {"ok": False, ...}``. The store is write-once per run, so a replay of this node
+    cannot write twice.
+    """
+    with logfire.span("agent: persistence_agent"):
+        step, estimation_id = _step_of(state), state.get("estimation_id")
+        if deps.store is None:  # build_supervisor_graph refuses this configuration; never write without a target
+            raise RuntimeError("persistence_agent needs SupervisorDeps.store")
+        request = ActionRequest(
+            agent=PERSISTENCE_AGENT,
+            tool=SAVE_ESTIMATE_TOOL,
+            args={"estimation_id": estimation_id, "estimate": state.get("estimate") or {}},
+            estimation_id=estimation_id,
+            step=step,
+        )
+        result, contribution = await execute_guarded(request, dict(state), deps.store, preview_chars=deps.audit_args_preview_chars)
+        log.info("supervisor_agent_persistence", outcome=contribution["outcome"])
+        return {"saved": result, "agent_contributions": [contribution]}

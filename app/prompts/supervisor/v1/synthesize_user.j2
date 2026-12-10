@@ -1,0 +1,11 @@
+<facts>
+Range (engineer-hours): {{ low }} to {{ high }} (aggressive to conservative).
+Divergence: spread {{ spread }}h, ratio {{ ratio }} ({{ level }}).
+{% for proposal in proposals %}
+{{ proposal.stance }} total: {{ proposal.total_hours }}h
+{% endfor %}
+Components (references found / aggressive h / conservative h):
+{% for row in components %}
+- {{ row.name }}: {{ row.references }} references / {{ row.aggressive }}h / {{ row.conservative }}h
+{% endfor %}
+</facts>

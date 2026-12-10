@@ -7,6 +7,7 @@ it, tests pass a fake), the LLM as the existing ``StructuredLLMProvider``.
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from app.services.graph.supervisor.store import EstimateStore
 from app.services.llm.base import StructuredLLMProvider
 
 
@@ -29,6 +30,10 @@ class SupervisorDeps:
     min_grounded_ratio: float = 0.5
     privilege_strict: bool = False
     audit_args_preview_chars: int = 200
+    competition_enabled: bool = False  # session 14 live: price two stances and synthesize a range (SUPERVISOR_COMPETITION_ENABLED)
+    divergence_penalty: float = 0.4  # confidence -= divergence_penalty * min(divergence ratio, 1)
+    persistence_enabled: bool = False  # session 14 live: sandboxed persistence_agent after an approving gate
+    store: EstimateStore | None = None  # the write target; required when persistence_enabled
     retry_max_attempts: int = 3
     retry_initial_interval: float = 0.5
     retry_jitter: bool = True  # random extra delay between attempts (prod); tests switch it off

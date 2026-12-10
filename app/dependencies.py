@@ -57,6 +57,7 @@ from app.services.agent.wizard import AgentWizardService
 from app.services.graph.agents.proposal import ProposalBuilder, build_proposal
 from app.services.graph.deps import GraphDeps
 from app.services.graph.supervisor.deps import SupervisorDeps
+from app.services.graph.supervisor.store import InMemoryEstimateStore
 from app.services.rag.estimator import RagEstimationService
 from app.services.llm.base import LLMProvider, ModerationProvider
 from app.services.llm.factory import (
@@ -257,6 +258,12 @@ def require_supervisor_endpoint() -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
+@lru_cache
+def get_estimate_store() -> InMemoryEstimateStore:
+    """The process-wide write target of the persistence agent (in-process; a durable store would replace it here)."""
+    return InMemoryEstimateStore()
+
+
 def get_supervisor_deps() -> SupervisorDeps | None:
     """Collaborators of the supervisor graph: the structured LLM provider and the session 12 ``AgentTools`` over the RAG
     retriever. ``None`` without an OpenAI key (no embeddings), so the graph is not built."""
@@ -273,6 +280,10 @@ def get_supervisor_deps() -> SupervisorDeps | None:
         min_grounded_ratio=settings.supervisor_min_grounded_ratio,
         privilege_strict=settings.supervisor_privilege_strict,
         audit_args_preview_chars=settings.supervisor_audit_args_preview_chars,
+        competition_enabled=settings.supervisor_competition_enabled,
+        divergence_penalty=settings.supervisor_divergence_penalty,
+        persistence_enabled=settings.supervisor_persistence_enabled,
+        store=get_estimate_store() if settings.supervisor_persistence_enabled else None,
         retry_max_attempts=settings.graph_retry_max_attempts,
         retry_initial_interval=settings.graph_retry_initial_interval,
         node_timeout_seconds=settings.graph_node_timeout_seconds,

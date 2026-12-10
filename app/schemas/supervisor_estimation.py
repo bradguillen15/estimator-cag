@@ -43,6 +43,8 @@ class PendingReview(BaseModel):
     threshold: float | None = None
     estimate: dict[str, Any] | None = None
     validation: dict[str, Any] | None = None
+    divergence: dict[str, Any] | None = Field(default=None, description="Competition only: spread / ratio / level of the two estimators.")
+    persist_requested: bool = False
 
 
 class SupervisorRunState(BaseModel):
@@ -60,6 +62,16 @@ class SupervisorRunState(BaseModel):
     budget_matches: list[dict[str, Any]] = Field(default_factory=list)
     validation: dict[str, Any] | None = None
     human_decision: dict[str, Any] | None = None
+
+    # Session 14 live (null while the flags are off). Competition: the two deterministic proposals, their arithmetic divergence
+    # and the synthesized range with its assumptions and open questions (``estimate.range`` carries the same low/high).
+    # Persistence: the guarded write's outcome (``{"ok": true, ...}``, or the refusal: ``denied`` / ``awaiting_human_approval``).
+    proposals: list[dict[str, Any]] = Field(default_factory=list)
+    divergence: dict[str, Any] | None = None
+    competition: dict[str, Any] | None = Field(
+        default=None, description="range {low, high}, assumptions, open_questions and narrative status; null without competition."
+    )
+    persistence: dict[str, Any] | None = None
 
     # Observability the client may ignore: what makes the supervisor's decisions and the agents' privileges inspectable.
     routing_history: list[dict[str, Any]] = Field(default_factory=list)
