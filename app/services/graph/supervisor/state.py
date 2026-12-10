@@ -9,7 +9,9 @@ What this flow adds:
 
 * the pipeline artifacts the four agents hand to each other (``requirements``, ``components``, ``budget_matches``),
 * the supervisor's routing fields and two keyed accumulators, ``routing_history`` and ``agent_contributions``,
-* the FACTS the validator publishes and the review gate reads (``confidence``, ``out_of_range``, ``grounded_components``).
+* the FACTS the validator publishes and the review gate reads (``confidence``, ``out_of_range``, ``grounded_components``),
+* session 14 live: the competition result (``proposals``, ``divergence``, ``synthesis``) and the persistence request/outcome
+  (``persist_requested``, ``saved``). All are written once by one node, so plain last-write-wins channels.
 
 Both accumulators and ``budget_matches`` use a KEYED reducer instead of ``operator.add``: ``interrupt()`` re-executes the
 interrupted node on resume and a retry re-runs an agent, so a plain concat would grow duplicate rows. A repeated key replaces
@@ -46,7 +48,7 @@ class BudgetMatch(TypedDict, total=False):
 
 
 class AgentContribution(TypedDict, total=False):
-    """One auditable action. ``outcome`` is ``ok`` | ``denied`` | ``error``; ``tool`` is ``None`` for model-only work and for
+    """One auditable action. ``outcome`` is ``ok`` | ``denied`` | ``error`` | ``deferred`` (an irreversible write held back for lack of approval); ``tool`` is ``None`` for model-only work and for
     the human's decision. ``args_digest`` is a short sha256 of the canonical arguments (identity, not content)."""
 
     step: int
@@ -127,6 +129,16 @@ class SupervisorState(EstimationState, total=False):
     confidence: float | None
     out_of_range: bool | None
     grounded_components: int | None
+
+    # competition (SUPERVISOR_COMPETITION_ENABLED): the two stances' proposals, their arithmetic divergence, the synthesized range
+    proposals: list[dict[str, Any]] | None
+    divergence: dict[str, Any] | None
+    synthesis: dict[str, Any] | None
+
+    # persistence (SUPERVISOR_PERSISTENCE_ENABLED): ``persist_requested`` is a FACT the gate reads (an irreversible write is
+    # queued, so the pause must happen); ``saved`` is the guarded write's outcome envelope
+    persist_requested: bool | None
+    saved: dict[str, Any] | None
 
     # human_review_gate
     needs_human_review: bool | None

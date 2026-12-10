@@ -150,6 +150,14 @@ class Settings(BaseSettings):
     supervisor_min_grounded_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
     supervisor_privilege_strict: bool = False
     supervisor_audit_args_preview_chars: int = Field(default=200, ge=0, le=2000)
+    # Session 14 live. Competition: the estimate step also prices two deterministic stances (conservative / aggressive priors
+    # over the same budget matches), a synthesizer writes the assumptions and open questions, and their divergence lowers the
+    # deterministic confidence by SUPERVISOR_DIVERGENCE_PENALTY * ratio (so a wide spread can trip the review gate alone).
+    # Persistence: after an APPROVING gate a sandboxed persistence_agent saves the estimate (irreversible, audited); with it on
+    # the gate always pauses, because the pause is what authorizes the write. Both default off: the pre-work behaviour.
+    supervisor_competition_enabled: bool = False
+    supervisor_divergence_penalty: float = Field(default=0.4, ge=0.0, le=1.0)
+    supervisor_persistence_enabled: bool = False
     logfire_service_name: str = "estimator-cag"
     app_env: str
     log_level: str

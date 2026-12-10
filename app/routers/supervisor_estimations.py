@@ -67,6 +67,8 @@ def _pending_review(estimation_id: str, snapshot: Any) -> PendingReview | None:
         threshold=value.get("threshold"),
         estimate=value.get("estimate"),
         validation=value.get("validation"),
+        divergence=value.get("divergence"),
+        persist_requested=bool(value.get("persist_requested")),
     )
 
 
@@ -87,6 +89,10 @@ def _run_state(estimation_id: str, snapshot: Any) -> SupervisorRunState:
         budget_matches=values.get("budget_matches") or [],
         validation=values.get("validation"),
         human_decision=values.get("human_decision"),
+        proposals=values.get("proposals") or [],
+        divergence=values.get("divergence"),
+        competition=values.get("synthesis"),
+        persistence=values.get("saved"),
         routing_history=values.get("routing_history") or [],
         agent_contributions=values.get("agent_contributions") or [],
         privilege_violations=privilege_violations(values),

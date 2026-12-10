@@ -50,9 +50,14 @@ def allowed_tools(agent: str) -> frozenset[str]:
     return AGENT_PRIVILEGES.get(agent, frozenset())
 
 
+def args_sha256(args: dict[str, Any]) -> str:
+    """Full sha256 of a tool call's canonical arguments (key order does not matter)."""
+    return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
 def args_digest(args: dict[str, Any]) -> str:
     """Short, stable fingerprint of a tool call's arguments (same arguments, same digest, whatever the key order)."""
-    return hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+    return args_sha256(args)[:12]
 
 
 def _preview(args: dict[str, Any], limit: int) -> str:

@@ -580,12 +580,41 @@ the supervisor's thread ids are `s14:<estimation_id>`. Retries and timeouts reus
 | `SUPERVISOR_MIN_GROUNDED_RATIO` | `0.5` | Fraction of components with a precedent under which the gate pauses. |
 | `SUPERVISOR_PRIVILEGE_STRICT` | `false` | Raise on a privilege violation instead of denying and recording it. |
 | `SUPERVISOR_AUDIT_ARGS_PREVIEW_CHARS` | `200` | Length of the args preview in the audit log. |
+| `SUPERVISOR_COMPETITION_ENABLED` | `false` | Session 14 live: price two stances and synthesize a range (below). |
+| `SUPERVISOR_DIVERGENCE_PENALTY` | `0.4` | Confidence lowered by `penalty * divergence ratio` (ratio capped at 1). |
+| `SUPERVISOR_PERSISTENCE_ENABLED` | `false` | Session 14 live: sandboxed `persistence_agent` after an approving gate; the gate then always pauses. |
+
+### Session 14 live: competition, write sandbox, edge cases, failure modes
+
+Everything below is behind flags that default to off: with both off the pre-work graph, endpoints and tests behave the same.
+
+* **Competition** (`competition.py`, `SUPERVISOR_COMPETITION_ENABLED`). Inside `estimate_generator`, a small subgraph prices the same
+  budget matches twice in ONE superstep (two edges from `START`, fan-in by an `operator.add` reducer): a **conservative** stance
+  (75th percentile of the references + 30% contingency) and an **aggressive** one (25th percentile + 5%), against the baseline
+  median + 15%. Both are deterministic: hours never come from model text. `compute_divergence` is pure arithmetic
+  (`spread / midpoint`); the range is `[aggressive total, conservative total]`, never an average. One LLM call (`synthesize_*.j2`)
+  writes only the assumptions and open questions, and its failure keeps the range with an empty narrative. The ratio lowers the
+  deterministic confidence by `SUPERVISOR_DIVERGENCE_PENALTY * ratio`, so a wide spread can trip the review gate alone. The
+  response carries `proposals`, `divergence`, `competition` (range, assumptions, open questions) and `estimate.range`.
+* **Write sandbox** (`sandbox.py`, `store.py`, `SUPERVISOR_PERSISTENCE_ENABLED`). The one write lives in its own agent,
+  `persistence_agent`, which runs after the gate (`gate -> persistence_agent -> END`). Three layers: grants with a risk
+  (`READ`/`WRITE`/`IRREVERSIBLE`, verified when the graph is built), a pure `guard_action` (granted tool, allowlisted arguments,
+  `estimation_id` equal to the run, a recorded human approve/adjust for an irreversible tool) and an audit of every intent, the
+  denied and deferred ones included (`agent_privilege_denied` / `agent_action_deferred` / `agent_action`, redacted preview + full
+  sha256). With persistence on, the gate always pauses: the pause authorizes the write. A rejected run is never saved
+  (`persistence.error = awaiting_human_approval`). The target is the injected `EstimateStore` Protocol (in-process, write-once and
+  idempotent per run); there is no migration and no process isolation (session 15).
+* **HITL edge cases**: `data/transcripts/s14_edge_cases/{low_confidence,no_precedent,out_of_historical_range}.txt`, each built to
+  trip one review trigger; `tests/test_supervisor_edge_cases.py` asserts which reason fires (with fakes).
+* **Failure modes**: `scripts/s14/failure_modes/` (routing that never converges, a channel without a reducer, an interrupt resumed
+  on another thread), each showing the broken and the fixed behaviour, pinned by `tests/test_supervisor_failure_modes.py`.
 
 ```bash
 # BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. data/transcripts has an edge case (pauses) and a happy path.
 uv run python scripts/s14/run_supervisor.py --memory                                   # edge case: stops at the gate
 uv run python scripts/s14/run_supervisor.py data/transcripts/sample_transcript_happy_path.txt --memory
 uv run python scripts/s14/run_supervisor.py --memory --decision approve --note "ok"   # plays the human at the gate
+uv run python scripts/s14/run_supervisor.py data/transcripts/s14_edge_cases/no_precedent.txt --memory --compete --persist --decision approve
 ```
 
 ## Project structure
@@ -597,7 +626,7 @@ data/           # ingestion catalog, seed files and budgets_sample.json (embeddi
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
 evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
-scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed), s14/ (supervisor runner, billed)
+scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed), s14/ (supervisor runner, billed; failure_modes/ reproductions)
 docs/           # architecture diagrams, screenshots, sample descriptions
 ```
 

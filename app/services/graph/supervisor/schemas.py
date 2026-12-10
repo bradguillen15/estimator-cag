@@ -41,3 +41,16 @@ class ComponentClassification(BaseModel):
     """Output of the extractor's second call: the requirements grouped into components."""
 
     components: list[ComponentModel] = Field(default_factory=list)
+
+
+class SynthesisNarrative(BaseModel):
+    """Output of the competition synthesizer. NARRATIVE ONLY: the range and the divergence are arithmetic, never model text."""
+
+    assumptions: list[str] = Field(
+        default_factory=list,
+        description="The few beliefs that most move the estimate between the conservative and the aggressive total.",
+    )
+    open_questions: list[str] = Field(
+        default_factory=list,
+        description="Questions whose answers would let a person narrow the range.",
+    )
