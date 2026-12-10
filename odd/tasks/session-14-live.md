@@ -76,4 +76,4 @@ Route per task: delegated direct (one writer). Review assessment: not run by the
 
 ## Next step
 
-Add the three settings to `.env.example`, review the diff, then commit by work unit (user decision) and run the review assessment.
+Done. Commits: `65b6271` feat (competition + sandbox), `d2e837b` test (edge cases + failure modes), `f1c8ac7` feat (runner flags), `94a996b` docs, `0932cc2` chore (`.env.example`). PR base `session-14/pre-work`. Not run: billed runs with `--compete`/`--persist` and their Logfire traces.
