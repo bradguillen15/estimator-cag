@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Provider keys are optional: only the providers actually in use need one (checked by the factory).
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
+    # Shared secret between the gateway and this service. When set, every request except GET /health must carry it in
+    # the X-Service-Token header (401 otherwise); unset = no check (local `pnpm dev`, tests).
+    ai_service_token: str | None = None
     # Single source of truth for the model and the fallback order: ordered "<provider>/<model>" list (first = primary, the rest = fallbacks).
     # NoDecode lets LLM_MODELS be a plain comma-separated string instead of JSON.
     llm_models: Annotated[list[str], NoDecode] = [
