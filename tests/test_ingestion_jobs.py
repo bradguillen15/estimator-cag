@@ -83,3 +83,50 @@ def test_sql_repository_set_documents_count_writes_the_counter() -> None:
     session = _Session()
     SqlJobsRepository(session).set_documents_count(uuid.uuid4(), 5)  # type: ignore[arg-type]
     assert session.row.documents_count == 5 and session.commits == 1
+
+
+def test_only_open_jobs_are_failed_after_a_restart() -> None:
+    repo = InMemoryJobsRepository()
+    pending, running, done = (repo.create(name) for name in ("a", "b", "c"))
+    repo.mark_running(running.job_id)
+    repo.mark_completed(done.job_id, documents_count=1)
+
+    assert repo.fail_interrupted() == 2
+    jobs = [repo.get(job.job_id) for job in (pending, running, done)]
+    assert [job.status for job in jobs if job] == ["failed", "failed", "completed"]
+    assert jobs[0] is not None and "restart" in (jobs[0].error_message or "") and jobs[0].finished_at is not None
+
+
+def test_sql_repository_fails_the_open_jobs_in_one_statement() -> None:
+    from types import SimpleNamespace
+
+    from app.persistence.repositories.jobs import SqlJobsRepository
+
+    seen: list[object] = []
+
+    class _Session:
+        def execute(self, statement: object) -> SimpleNamespace:
+            seen.append(statement)
+            return SimpleNamespace(rowcount=3)
+
+        def commit(self) -> None:
+            seen.append("commit")
+
+    assert SqlJobsRepository(_Session()).fail_interrupted() == 3  # type: ignore[arg-type]
+    params = seen[0].compile().params  # type: ignore[attr-defined]
+    assert params["status"] == "failed" and ["pending", "running"] in params.values() and seen[1] == "commit"
+
+
+def test_the_app_fails_interrupted_jobs_at_startup(monkeypatch) -> None:  # noqa: ANN001
+    from contextlib import nullcontext
+
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    repo = InMemoryJobsRepository()
+    job = repo.create("seed")
+    monkeypatch.setattr(main, "get_jobs_scope", lambda: lambda: nullcontext(repo))
+    with TestClient(main.app):
+        stored = repo.get(job.job_id)
+    assert stored is not None and stored.status == "failed"

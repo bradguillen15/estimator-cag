@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
-import { checkHealth, createSession, createSessionEstimate, createSessionReviewedEstimate, getPromptContext, getSession, listSessions } from './api/client'
+import { ApiError, checkHealth, createSession, createSessionEstimate, createSessionReviewedEstimate, getPromptContext, getSession, listSessions } from './api/client'
 import { METADATA, pdf, sessionDetail, sessionEstimate, sessionSummary, sessionTurn } from './test/fixtures'
 
 vi.mock('./api/client', async (importOriginal) => ({
@@ -137,6 +137,49 @@ describe('App', () => {
     expect(screen.queryByRole('heading', { name: 'Estimación: Gimnasio' })).not.toBeInTheDocument()
     expect(screen.getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue('')
     expect(screen.getByText('0 turnos')).toBeInTheDocument()
+  })
+
+  it('does not carry the unsent text of one conversation into a new one', async () => {
+    const user = await fillForm()
+    createSessionMock.mockResolvedValueOnce({ session_id: 'zzzzzzzz9999' })
+    await user.click(screen.getByRole('button', { name: 'Nueva conversación' }))
+
+    expect(await screen.findByText('zzzzzzzz')).toBeInTheDocument()
+    expect(screen.getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue('')
+    expect(sessionStorage.getItem('composer:abcdef123456')).toContain(DESCRIPTION)
+  })
+
+  it('keeps the file picked while the session was being created', async () => {
+    let ready!: (value: { session_id: string }) => void
+    createSessionMock.mockReset()
+    createSessionMock.mockReturnValue(new Promise((resolve) => (ready = resolve)))
+    const user = userEvent.setup()
+    render(<App />)
+    await user.upload(screen.getByLabelText(/adjuntos/i), pdf('brief.pdf'))
+
+    ready({ session_id: 'abcdef123456' })
+
+    expect(await screen.findByText('abcdef12')).toBeInTheDocument()
+    expect(screen.getByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('keeps the text, options and files when the server forgot the session and the retry fails', async () => {
+    const user = await fillForm()
+    await user.selectOptions(screen.getByLabelText('Nivel de detalle'), 'Detallado')
+    await user.upload(screen.getByLabelText(/adjuntos/i), pdf('brief.pdf'))
+    createSessionMock.mockResolvedValueOnce({ session_id: 'zzzzzzzz9999' })
+    estimateMock
+      .mockRejectedValueOnce(new ApiError('Error HTTP 404: not found', 404))
+      .mockRejectedValueOnce(new ApiError('Error HTTP 502: caído', 502))
+
+    await user.click(screen.getByRole('button', { name: 'Generar estimación' }))
+
+    expect(await screen.findByText(/caído/)).toBeInTheDocument()
+    expect(screen.getByText('zzzzzzzz')).toBeInTheDocument()
+    const form = screen.getByLabelText(/transcripción o descripción del proyecto/i).closest('form') as HTMLElement
+    expect(within(form).getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue(DESCRIPTION)
+    expect(within(form).getByLabelText('Nivel de detalle')).toHaveDisplayValue('Detallado')
+    expect(within(form).getByText('brief.pdf')).toBeInTheDocument()
   })
 
   it('has no streaming switch', async () => {

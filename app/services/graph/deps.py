@@ -39,6 +39,7 @@ class GraphDeps:
     proposal_enabled: bool = True
     effort_by_complexity: Mapping[str, str] = field(default_factory=dict)
     min_reliability: float = 0.35
+    contradiction_threshold: float | None = None  # None = synthesis off
     retry_max_attempts: int = 3
     retry_initial_interval: float = 0.5
     retry_jitter: bool = True  # random extra delay between attempts (prod); tests switch it off

@@ -1,5 +1,6 @@
 """Session 8: POST /search contract (fake embedder + in-memory store, no live database)."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from app.embedding_pipeline.embedder import OpenAIEmbedder
 from app.embedding_pipeline.retriever import SemanticRetriever
 from app.embedding_pipeline.schemas import EmbeddedChunk
 from app.main import app
+from app.persistence.repositories.chunks import PostgresChunkStore
 from tests.fakes_vector_store import FakeChunkStore, StoredDocument
 
 
@@ -143,3 +145,30 @@ def test_unknown_mode_is_422() -> None:
     response = _hybrid_client().post("/search", json={"query": "x", "mode": "fuzzy"})
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("query", ["auth\\u0000", "auth \\ud800"])
+@pytest.mark.parametrize("path", ["/search", "/search/advanced"])
+def test_characters_postgres_cannot_store_are_422(path: str, query: str) -> None:
+    client = _client(_store(), _FixedEmbeddings([1.0, 0.0]))
+    headers = {"content-type": "application/json"}
+    assert client.post(path, content=f'{{"query": "{query}"}}', headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize(("k", "expected"), [(5, 40), (100, 100), (5000, 1000)])
+def test_the_index_scan_is_wide_enough_for_k(k: int, expected: int) -> None:
+    statements: list[str] = []
+
+    class _Session:
+        async def __aenter__(self) -> "_Session":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def execute(self, statement: object) -> SimpleNamespace:
+            statements.append(str(statement))
+            return SimpleNamespace(all=list)
+
+    assert asyncio.run(PostgresChunkStore(_Session).search([1.0, 0.0], k)) == []  # type: ignore[arg-type]
+    assert statements[0] == f"SET LOCAL hnsw.ef_search = {expected}" and "SELECT" in statements[1]

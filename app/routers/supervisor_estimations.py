@@ -79,9 +79,9 @@ def _run_state(estimation_id: str, snapshot: Any) -> SupervisorRunState:
     pending = _pending_review(estimation_id, snapshot)
     return SupervisorRunState(
         estimation_id=estimation_id,
-        state="paused" if snapshot.next else "completed",
+        state="completed" if not snapshot.next else ("paused" if pending else "running"),
         # Derived, never stored: while paused the run is mid-node.
-        status="awaiting_human_review" if pending else (values.get("status") or "needs_review"),
+        status="awaiting_human_review" if pending else "running" if snapshot.next else (values.get("status") or "needs_review"),
         pending_review=pending,
         estimate=values.get("estimate"),
         confidence=values.get("confidence"),
@@ -108,9 +108,14 @@ async def start_supervisor(request: Request, body: SafeRequest) -> SupervisorRun
     estimation_id = body.estimation_id or str(uuid4())
     config = _config(estimation_id)
     with exclusive_run(config["configurable"]["thread_id"]):
-        if not _is_unknown(await graph.aget_state(config)):
-            raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
-        await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
+        snapshot = await graph.aget_state(config)
+        if not _is_unknown(snapshot):
+            # A run cut short (API restart): nothing waits for a human, so the same project continues where it stopped.
+            if not snapshot.next or _pending_review(estimation_id, snapshot) or snapshot.values.get("transcript") != body.transcript:
+                raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
+            await graph.ainvoke(None, config)
+        else:
+            await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
         return _run_state(estimation_id, await graph.aget_state(config))
 
 

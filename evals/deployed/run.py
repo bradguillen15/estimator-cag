@@ -36,6 +36,14 @@ def build_client(base_url: str, timeout: float, transport: httpx.BaseTransport |
     )
 
 
+def _redact(text: str) -> str:
+    """Client errors can quote the header they rejected, credentials included."""
+    for name in ("AI_SERVICE_TOKEN", "SMOKE_PASSWORD"):
+        if value := os.environ.get(name, "").strip():
+            text = text.replace(value, "***")
+    return text
+
+
 def run_case(client: httpx.Client, case: DeployedCase) -> CaseResult:
     started_at = perf_counter()
     status, body = 0, None
@@ -44,7 +52,7 @@ def run_case(client: httpx.Client, case: DeployedCase) -> CaseResult:
         status, body = response.status_code, response.text
         body = response.json()
     except httpx.HTTPError as exc:  # one failing case must not abort a run that is already paid for
-        body = f"{type(exc).__name__}: {exc}"
+        body = _redact(f"{type(exc).__name__}: {exc}")
     except ValueError:
         pass  # not JSON (a proxy's error page): the text is the detail
     return score_case(case, status, body, (perf_counter() - started_at) * 1000)
@@ -85,6 +93,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, transport: httpx.BaseTransport | None = None) -> int:
     args = _parser().parse_args(argv)
+    if httpx.URL(args.base_url).userinfo:
+        print("Credentials go in SMOKE_USER and SMOKE_PASSWORD, not in --base-url", file=sys.stderr)
+        return 2
     if args.limit is not None and args.limit < 1:
         print("--limit must be at least 1", file=sys.stderr)
         return 2

@@ -45,6 +45,17 @@ describe('EstimateForm', () => {
     expect(submit).toBeDisabled()
   })
 
+  it('keeps a pasted text over the limit whole, says so and blocks submit', () => {
+    const { description, submit } = setup()
+    fireEvent.change(description, { target: { value: 'x'.repeat(20001) } })
+
+    expect(description).toHaveValue('x'.repeat(20001))
+    expect(description).not.toHaveAttribute('maxlength') // the browser would cut the paste silently
+    expect(description).toBeInvalid()
+    expect(screen.getByText(/demasiado largo, máximo 20000/)).toBeInTheDocument()
+    expect(submit).toBeDisabled()
+  })
+
   it('submits the trimmed description with the default options', async () => {
     const { user, description, submit, onSubmit } = setup()
 

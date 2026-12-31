@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.review import ReviewIteration
 from app.schemas.critic import CriticVerdict
@@ -22,6 +22,11 @@ class ProjectMetadata(BaseModel):
     assumed_team_size: int | None = Field(default=None, ge=1)
     mentioned_technologies: list[str] = Field(default_factory=list)
     agreed_scope: str | None = None
+
+    @field_validator("mentioned_technologies", mode="before")
+    @classmethod
+    def _null_means_none_stated(cls, value: object) -> object:
+        return [] if value is None else value  # the extractor prompt allows null
 
     def is_empty(self) -> bool:
         return self == ProjectMetadata()

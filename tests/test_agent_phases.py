@@ -126,3 +126,16 @@ def test_recovery_model_failure_raises_and_override_limit_applies() -> None:
     provider = ScriptedProvider([_turn(n, _call("validate_estimate", f"c{n}", {"components": [], "total_hours": 0})) for n in range(1, 4)])
     run = asyncio.run(_agent(provider, max_iterations=10).run(_FLAGGED, max_iterations=1))
     assert run.iterations == 1 and run.stopped_reason == "max_iterations"
+
+
+def test_a_derivation_without_a_search_or_for_another_task_is_ignored() -> None:
+    derive = {"module": "Auth", "task": "Login", "neighbors": _neighbors()}
+    altered = {**derive, "neighbors": [{**_neighbors()[0], "estimated_hours": 400}]}
+    provider = ScriptedProvider([
+        _turn(1, _call("derive_task_hours", "c1", derive)),  # nothing was searched yet
+        _turn(2, _call("search_historical_tasks", "c2", {"query": "login", "filters": None})),
+        _turn(3, _call("derive_task_hours", "c3", {**derive, "task": "Solid"}), _call("derive_task_hours", "c4", altered)),
+        _turn(4, text="done"),
+    ])
+    run = asyncio.run(_agent(provider).run(_FLAGGED))
+    assert run.derivations == [] and len(run.trace.steps) == 4

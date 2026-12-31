@@ -8,6 +8,7 @@ provider and we know which model actually served the answer.
 from collections.abc import Callable, Iterator
 from itertools import chain
 from time import perf_counter
+from types import SimpleNamespace
 from typing import Any
 
 import litellm
@@ -68,7 +69,7 @@ def _cached_tokens(usage: Any) -> int | None:
     return getattr(details, "cached_tokens", None)
 
 
-def _cost_usd(model: str, tokens_in: int | None, tokens_out: int | None, cached: int | None) -> float | None:
+def _cost_usd(model: str, tokens_in: int | None, tokens_out: int | None, cached: int | None, written: int | None = 0) -> float | None:
     """LiteLLM's price table (cache-aware) first; the project's generic estimate as a fallback."""
     if tokens_in is None or tokens_out is None:
         return None
@@ -78,6 +79,7 @@ def _cost_usd(model: str, tokens_in: int | None, tokens_out: int | None, cached:
             prompt_tokens=tokens_in,
             completion_tokens=tokens_out,
             cache_read_input_tokens=cached or 0,
+            cache_creation_input_tokens=written or 0,
         )
         return round(input_cost + output_cost, 6)
     except Exception:
@@ -92,7 +94,7 @@ def _record_usage(model: str, completion: Any) -> tuple[int | None, int | None, 
     tokens_in = usage.prompt_tokens if usage else None
     tokens_out = usage.completion_tokens if usage else None
     cached = _cached_tokens(usage)
-    cost = _cost_usd(model, tokens_in, tokens_out, cached)
+    cost = _cost_usd(model, tokens_in, tokens_out, cached, getattr(usage, "cache_creation_input_tokens", 0))
     record_llm_call(tokens_in, tokens_out, cost)
     return tokens_in, tokens_out, cached, cost
 
@@ -277,6 +279,7 @@ class LiteLLMProvider:
         tokens_in: int | None = None
         tokens_out: int | None = None
         cached: int | None = None
+        written = 0
         finish_reason: str | None = None
         if metrics is not None:
             metrics.model = served_model
@@ -288,6 +291,7 @@ class LiteLLMProvider:
                     tokens_in = usage.prompt_tokens
                     tokens_out = usage.completion_tokens
                     cached = _cached_tokens(usage)
+                    written = getattr(usage, "cache_creation_input_tokens", 0)
                     if metrics is not None:
                         metrics.input_tokens = tokens_in
                         metrics.output_tokens = tokens_out
@@ -307,8 +311,11 @@ class LiteLLMProvider:
         finally:
             # Runs on completion, mid-stream errors and GeneratorExit (client disconnected).
             _close_stream(raw_stream)
-            cost = _cost_usd(served_model, tokens_in, tokens_out, cached)
+            cost = _cost_usd(served_model, tokens_in, tokens_out, cached, written)
             record_llm_call(tokens_in, tokens_out, cost)
+
+        if finish_reason == "length":
+            self._fail(call_logger, LLMProviderError("La estimación quedó incompleta. Inténtalo de nuevo o pide menos detalle."), started_at)
 
         latency_ms = round((perf_counter() - started_at) * 1000, 1)
         if metrics is not None:
@@ -341,13 +348,16 @@ class LiteLLMProvider:
             stream=True,
             stream_options={"include_usage": True},
         )
+        usage: Any = None
         try:
             response = iter(raw)
             head: list[Any] = []
             for chunk in response:
                 head.append(chunk)
+                usage = getattr(chunk, "usage", None) or usage
                 if chunk.choices and chunk.choices[0].delta.content:
                     return raw, chain(head, response)
+            _record_usage(model, SimpleNamespace(usage=usage))  # discarded, but billed
             raise LLMProviderError("El proveedor LLM devolvió una respuesta vacía.")
         except BaseException:
             _close_stream(raw)

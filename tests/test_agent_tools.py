@@ -126,3 +126,9 @@ def test_dispatch_turns_failures_into_error_observations() -> None:
     assert "Invalid arguments" in _run(tools.dispatch("calculate_estimate", {"components": "x"}))["error"]
     assert "search_budgets failed" in _run(tools.dispatch("search_budgets", {"query": "q", "filters": None}))["error"]
     assert _run(tools.dispatch("calculate_estimate", {"components": []}))["total_hours"] == 0.0
+
+
+def test_search_never_returns_more_than_search_k() -> None:
+    retriever = FakeRetriever([_hit(1, 120), _hit(2, 90), _hit(3, 80)])
+    out = _run(AgentTools(retriever, search_k=2).search_budgets({"query": "auth", "filters": None}))
+    assert [item["chunk_id"] for item in out["items"]] == [1, 2]

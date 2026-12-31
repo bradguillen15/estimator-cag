@@ -15,6 +15,7 @@ from typing import Literal, Protocol
 JobStatusName = Literal["pending", "running", "completed", "failed"]
 
 _MAX_ERROR_LEN = 2048
+INTERRUPTED_MESSAGE = "Interrupted by a restart. Run it again."
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,10 @@ class JobsRepository(Protocol):
     def mark_failed(self, job_id: uuid.UUID, *, error_message: str) -> None: ...
 
     def list_jobs(self, *, limit: int = 50) -> list[Job]: ...
+
+    def fail_interrupted(self) -> int:
+        """Mark every open job as failed and return how many: called at startup, when no job can still be running."""
+        ...
 
 
 class InMemoryJobsRepository:
@@ -93,6 +98,12 @@ class InMemoryJobsRepository:
     def list_jobs(self, *, limit: int = 50) -> list[Job]:
         ordered = sorted(self._jobs.values(), key=lambda j: j.started_at, reverse=True)
         return ordered[:limit]
+
+    def fail_interrupted(self) -> int:
+        open_jobs = [job.job_id for job in self._jobs.values() if job.status in ("pending", "running")]
+        for job_id in open_jobs:
+            self.mark_failed(job_id, error_message=INTERRUPTED_MESSAGE)
+        return len(open_jobs)
 
     def _update(self, job_id: uuid.UUID, **fields: object) -> None:
         job = self._jobs.get(job_id)

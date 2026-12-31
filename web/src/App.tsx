@@ -16,7 +16,7 @@ import { useT } from './i18n/useLocale'
 export default function App() {
   const [theme, setTheme] = useTheme()
   const [language, setLanguage] = useResponseLanguage()
-  const { turns, pending, error, session, sessions, run, newConversation, selectSession } = useSession()
+  const { conversation, turns, pending, error, session, sessions, run, newConversation, selectSession } = useSession()
   const busy = pending?.status === 'loading'
   // Bumped after each successful send so the composer clears its draft.
   const [resetKey, setResetKey] = useState(0)
@@ -41,6 +41,7 @@ export default function App() {
         pending={pending}
         error={error}
         resetKey={resetKey}
+        conversation={conversation}
         session={session}
         sessions={sessions}
         onNewConversation={newConversation}
@@ -63,6 +64,7 @@ interface AppShellProps {
   pending: PendingTurn | null
   error: string | null
   resetKey: number
+  conversation: number
   session: SessionInfo
   sessions: SessionSummary[]
   onNewConversation: () => void
@@ -80,6 +82,7 @@ function AppShell({
   pending,
   error,
   resetKey,
+  conversation,
   session,
   sessions,
   onNewConversation,
@@ -124,7 +127,7 @@ function AppShell({
 
           <ConversationThread turns={turns} pending={pending} />
           <EstimateForm
-            key={session.id ?? 'pending'}
+            key={conversation}
             busy={busy}
             onSubmit={onSubmit}
             followUp={turns.length > 0}

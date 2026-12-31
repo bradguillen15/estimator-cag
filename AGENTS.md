@@ -34,7 +34,7 @@ non-default tier adds the trailing `audience.j2` block and enters the exact cach
 Ingestion (separate flow, `app/services/ingestion/`):
 `POST /api/v1/ingestion/runs` (202) → `IngestionService` → catalog check → background `ingest_source`
 (`FileSystemLoader` → `ParserRegistry` → `Document`s); the job is tracked in Postgres and read with
-`GET /api/v1/ingestion/jobs/{id}`. Cleaning (`cleaning/`) and PII pseudonymization (`pii/`) are standalone
+`GET /api/v1/ingestion/jobs/{id}` (startup marks the jobs a restart left open as failed; `error_message` never carries raw exception text). Cleaning (`cleaning/`) and PII pseudonymization (`pii/`) are standalone
 libraries, **not yet wired into the run** (see §7).
 
 Embedding pipeline (`app/embedding_pipeline/`, course reference layout, §7 #12): `POST /embeddings/ingest` persists one
@@ -68,7 +68,7 @@ tests). `BudgetComponent.module` is optional and, when set, shows up in the chun
 model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
 Between retrieval and assembly, `services/rag/augmentation.py` (flags `AUGMENTATION_*`) compresses each chunk to its name/figure/id lines and edge-loads the order (ids preserved, so citations still verify).
 After generation, `services/rag/hallucination.py` (`HALLUCINATION_GATE_ENABLED`) grades each grounded line against the hours its cited chunks record (numeric anchor, `HALLUCINATION_NUMERIC_TOLERANCE`)
-plus one batched strict judge call (`HALLUCINATION_JUDGE_MODEL`; a judge failure falls back to anchor-only); any degraded line lowers confidence to `low` and the verdict is the optional `hallucination_report` of the response.
+plus one batched strict judge call (`HALLUCINATION_JUDGE_MODEL`; a judge failure falls back to anchor-only); a line citing a chunk that was not retrieved is degraded; any degraded line lowers confidence to `low` and the verdict is the optional `hallucination_report` of the response.
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
 Prompt v2 (default) forces line-level citations: each line item carries `grounded` and `sources` (`chunk_id`, `document_id`,
 verbatim `evidence`); a component without support is `grounded=false`, hours null, no sources (never invented hours), enforced
@@ -109,7 +109,7 @@ Estimation graph (session 13, `services/graph/` + `routers/graph_estimations.py`
 channel after it. LLM calls go through `StructuredLLMProvider.complete_structured` (prompts: `app/prompts/graph/v1/`); hours stay deterministic and never come from
 model text. Robustness (`resilience.py`): per-node `timeout`, `RetryPolicy` on transient errors only, and an `error_handler` that ends the run `needs_review` through the
 `fallback` node (a failed hours branch degrades to an unmatched row; a failed proposal keeps the status). Rejecting gate 1 ends `rejected`. The router is a conversation (`routers/run_guard.py`: one request at a time per id, else 409; decisions are validated, 422):
-start (runs to gate 1; 409 when the id already has a run), `/{id}/resume` (409 when not paused), `/{id}/state` (404 unknown), `/{id}/proposal` (stateless, `get_proposal_builder`). The `AsyncPostgresSaver` lives in
+start (runs to gate 1; 409 when the id already has a run, unless a restart cut it short: the same request continues it), `/{id}/resume` (409 when not paused), `/{id}/state` (404 unknown), `/{id}/proposal` (stateless, `get_proposal_builder`). The `AsyncPostgresSaver` lives in
 `persistence/checkpointer.py` (`thread_id` = `estimation_id`); the lifespan opens it and builds the graph into `app.state.graph` only when `GRAPH_ENDPOINT_ENABLED`
 (failure = `graph_init_failed`, graph `None`, endpoint 503). The router is gated by `require_graph_endpoint` (404 before body validation) and `get_safe_graph_request` (guardrails).
 `app/observability.py` boots Logfire (idempotent, never raises, exports only with `LOGFIRE_TOKEN`). Run (billed): `scripts/s13/run_graph.py [--memory] [--auto-approve [--proposal]]`.
@@ -122,7 +122,7 @@ static edges return to the supervisor and `finish` goes to `human_review_gate` (
 holds the allowlist and `guarded_dispatch` (the only door to `AgentTools`; a denied call never executes, is logged and recorded in `agent_contributions`; strict mode raises).
 `SupervisorState` extends `EstimationState` with keyed reducers (`routing_history`, `agent_contributions`, `budget_matches`). Everything arrives through `SupervisorDeps`
 (`get_supervisor_deps`); resilience reuses `graph/resilience.py` (`needs_review_handler`). Endpoints `/api/v1/estimate/supervisor[/{id}/resume|/state]` are gated by
-`require_supervisor_endpoint` (`SUPERVISOR_ENDPOINT_ENABLED`, 404 before body validation), thread id `s14:<id>`, status `awaiting_human_review` derived while paused; the lifespan opens ONE
+`require_supervisor_endpoint` (`SUPERVISOR_ENDPOINT_ENABLED`, 404 before body validation), thread id `s14:<id>`, status `awaiting_human_review` derived while paused (`running` between steps); the lifespan opens ONE
 checkpointer when either graph flag is on and builds each graph in its own try/except (`app.state.supervisor_graph`). Prompts: `app/prompts/supervisor/v1/`. Run (billed): `scripts/s14/run_supervisor.py` (`--compete`, `--persist`).
 Session 14 live, both behind flags carried by `SupervisorDeps` (off = the behaviour above): `SUPERVISOR_COMPETITION_ENABLED` makes `estimate_generator` also run `competition.py`, a fan-out/fan-in subgraph (two edges
 from `START`, `operator.add` fan-in) of two DETERMINISTIC stances over the same budget matches (conservative p75 + 30%, aggressive p25 + 5%; hours never from model text), pure `compute_divergence`, and one synthesizer
@@ -135,7 +135,7 @@ Session conversations add `POST /api/v1/sessions[/{id}/estimate]` plus `GET /api
 sessions with at least one turn, most recent first) and `GET /api/v1/sessions/{id}` (project memory, turn
 count and `turns`: the typed message, attachment names and estimate of each turn, oldest first, capped by the
 same window as the history), which the UI uses to rebuild the conversation thread when it switches or resumes
-sessions (active id kept in `localStorage`).
+sessions (active id kept per tab in `sessionStorage`; `localStorage` only seeds a new tab).
 Every session turn emits one `turn_observed` log event and returns the same measurements as `observation`
 (`TurnObservation`: tokens, cost, latency, memory sizes; also `last_observation` on the session detail), so a
 stress runner needs no log parsing.

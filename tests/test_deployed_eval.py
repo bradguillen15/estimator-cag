@@ -110,6 +110,28 @@ def test_the_run_passes_with_one_right_case_and_rejects_bad_arguments(tmp_path: 
     assert run.main(["--limit", "0", "--out", str(tmp_path)], transport) == 2
 
 
+def test_credentials_never_reach_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("AI_SERVICE_TOKEN", "tok-secret")
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        raise httpx.LocalProtocolError("Illegal header value b'tok-secret'")
+
+    assert run.main(["--limit", "1", "--out", str(tmp_path)], httpx.MockTransport(answer)) == 1
+    [path] = tmp_path.glob("report-*.json")
+    assert "tok-secret" not in capsys.readouterr().out + path.read_text(encoding="utf-8")
+
+
+def test_credentials_in_the_url_are_refused_before_any_request(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def answer(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a request was sent")
+
+    assert run.main(["--base-url", "http://user:hunter2@host", "--out", str(tmp_path)], httpx.MockTransport(answer)) == 2
+    output = capsys.readouterr()
+    assert "SMOKE_PASSWORD" in output.err and "hunter2" not in output.err + output.out
+
+
 def _event(**fields: Any) -> str:
     base = {
         "msg": "request_completed", "route": "/api/v1/estimate", "method": "POST", "status": 200, "failed": False, "latency_ms": 100.0,

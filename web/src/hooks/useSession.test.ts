@@ -278,6 +278,17 @@ describe('useSession', () => {
     ])
   })
 
+  it('resumes the conversation of this tab, not the last one used in another tab', async () => {
+    sessionStorage.setItem('estimator.sessionId', 'mine')
+    localStorage.setItem('estimator.sessionId', 'other-tab')
+    getSessionMock.mockResolvedValue(sessionDetail({ session_id: 'mine' }))
+
+    const { result } = renderHook(() => useSession())
+
+    await waitFor(() => expect(result.current.session.id).toBe('mine'))
+    expect(getSessionMock).toHaveBeenCalledWith('mine', expect.any(AbortSignal))
+  })
+
   it('creates a new session when the stored one is gone', async () => {
     localStorage.setItem('estimator.sessionId', 'old')
     getSessionMock.mockRejectedValue(new ApiError('Error HTTP 404: not found', 404))

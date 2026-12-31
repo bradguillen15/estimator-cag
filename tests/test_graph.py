@@ -6,6 +6,8 @@ from typing import Any
 from langgraph.types import Command, Send
 
 from app.persistence.checkpointer import saver_conninfo
+from app.services.agent.schemas import AgentTaskDerivation, AgentTaskHoursRun, AgentTaskRef, AgentTrace, DeriveTaskHoursNeighbor
+from app.services.graph.agents.proposal import build_proposal
 from app.services.graph.build import fan_out_hours, route_after_gate2
 from tests.graph_fakes import (
     FakeHoursEstimator,
@@ -185,3 +187,25 @@ def test_saver_conninfo_adds_a_connect_timeout() -> None:
     dsn = saver_conninfo("postgresql+psycopg://u:p@h:5432/db")
     assert dsn.startswith("postgresql://") and "connect_timeout=5" in dsn
     assert saver_conninfo("postgresql://u:p@h/db?connect_timeout=2").count("connect_timeout") == 1
+
+
+def test_recovered_hours_whose_analogs_disagree_keep_a_range() -> None:
+    class Disagreeing(FakeRecoveryAgent):
+        async def run(self, flagged: list[AgentTaskRef]) -> AgentTaskHoursRun:
+            neighbors = [
+                DeriveTaskHoursNeighbor(estimated_hours=hours, distance=0.2, source_id=hours, budget_id="B") for hours in (40, 90)
+            ]
+            derivation = AgentTaskDerivation(
+                module="Auth", task="Ghost", estimated_hours=65, reliability=0.5, dispersion=0.4, has_match=True, neighbors=neighbors
+            )
+            return AgentTaskHoursRun(derivations=[derivation], trace=AgentTrace(), iterations=1)
+
+    snapshot = _through_gate_one(make_graph(make_deps(recovery=Disagreeing(), contradiction_threshold=0.3)))
+    ghost = next(t for m in snapshot.values["estimate"]["modules"] for t in m["tasks"] if t["name"] == "Ghost")
+    assert (ghost["hours_range"]["low"], ghost["hours_range"]["high"]) == (40, 90)
+
+
+def test_the_proposal_days_are_the_ones_of_the_estimate() -> None:
+    provider = FakeStructuredProvider()  # its proposal carries no days
+    proposal = asyncio.run(build_proposal(provider, "m", {"modules": [], "total_engineer_days": 17}, None))
+    assert proposal.total_engineer_days == 17

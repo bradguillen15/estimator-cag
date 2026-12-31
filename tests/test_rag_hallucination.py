@@ -47,6 +47,11 @@ def test_gate_line_only_flags_over_estimates() -> None:
     assert gate_line(0, _line(None, grounded=False), None, None, **kw).status == "insufficient"
 
 
+def test_a_chunk_cited_twice_counts_once() -> None:
+    hits = {1: _hit(1, estimated_hours=40)}
+    assert numeric_anchor(_line(80, 1, 1), hits) == 40
+
+
 def test_gate_line_judge_rejection_degrades() -> None:
     verdict = LineVerdict(line_index=0, component="C", entailed=False, reason="different work")
     gate = gate_line(0, _line(30, 1), 40, verdict, tolerance=0.5)
@@ -143,3 +148,11 @@ def test_estimator_survives_judge_failure(judge_down: bool) -> None:
     hits = [_hit(7, estimated_hours=40), _hit(9, estimated_hours=40)]
     result = asyncio.run(_service(FakeRetriever(hits), Down(), hallucination_gate_enabled=True).estimate(DESCRIPTION))
     assert result.hallucination_report is not None and not result.hallucination_report.judge_used
+
+
+def test_estimator_gate_degrades_a_line_that_cites_a_chunk_that_was_not_retrieved() -> None:
+    service = _service(FakeRetriever([_hit(7, estimated_hours=40)]), GatedProvider(), hallucination_gate_enabled=True)
+    result = asyncio.run(service.estimate(DESCRIPTION))
+    report = result.hallucination_report
+    assert report is not None and [gate.status for gate in report.lines] == ["grounded", "degraded", "insufficient"]
+    assert "[9]" in (report.lines[1].reason or "") and result.estimate.confidence == "low"

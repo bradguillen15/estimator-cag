@@ -8,11 +8,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.persistence.models import IngestionJobRow
-from app.services.ingestion.jobs import Job, JobStatusName
+from app.services.ingestion.jobs import INTERRUPTED_MESSAGE, Job, JobStatusName
 
 _MAX_ERROR_LEN = 2048
 
@@ -59,6 +59,16 @@ class SqlJobsRepository:
             select(IngestionJobRow).order_by(IngestionJobRow.started_at.desc()).limit(limit)
         ).scalars()
         return [_to_job(row) for row in rows]
+
+    def fail_interrupted(self) -> int:
+        """Jobs run inside the API process: one still open when it starts belongs to a process that died."""
+        result = self._session.execute(
+            update(IngestionJobRow)
+            .where(IngestionJobRow.status.in_(("pending", "running")))
+            .values(status="failed", error_message=INTERRUPTED_MESSAGE, finished_at=datetime.now(UTC))
+        )
+        self._session.commit()
+        return result.rowcount
 
     def _update(self, job_id: uuid.UUID, **fields: Any) -> None:
         row = self._session.get(IngestionJobRow, job_id)

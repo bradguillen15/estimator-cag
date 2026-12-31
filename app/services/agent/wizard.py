@@ -19,6 +19,7 @@ from app.schemas.agent_estimation import AgentHoursResponse, AgentStructureRespo
 from app.services.agent.hours_merge import flag_tasks, merge_recovered
 from app.services.agent.phases import HoursRecoveryAgent, StructureAgent
 from app.services.agent.schemas import AgentTrace
+from app.services.graph.estimate import with_unique_task_names
 
 log = structlog.get_logger()
 
@@ -35,11 +36,13 @@ class AgentWizardService:
         recovery_agent: HoursRecoveryAgent,
         baseline: TaskHoursBaseline,
         min_reliability: float = 0.35,
+        contradiction_threshold: float | None = None,
     ) -> None:
         self._structure_agent = structure_agent
         self._recovery_agent = recovery_agent
         self._baseline = baseline
         self._min_reliability = min_reliability
+        self._contradiction_threshold = contradiction_threshold
 
     async def propose_structure(
         self, description: str, *, persona: str | None = None, reasoning_effort: str | None = None
@@ -66,6 +69,10 @@ class AgentWizardService:
             log.error("agent_hours_baseline_failed", error_type=type(exc).__name__, error=str(exc)[:300])
             raise RetrievalError("No se pudo recuperar el contexto histórico.") from exc
 
+        # Recovered hours are matched by (module, task): a repeated name gets a number so it keeps its own hours.
+        modules = [TaskHoursModuleInput(**m) for m in with_unique_task_names([m.model_dump() for m in modules])]
+        rows = with_unique_task_names([{"name": row.module, "tasks": [{"name": row.task}]} for row in base.tasks])
+        base = TaskHoursResult(tasks=[r.model_copy(update={"task": u["tasks"][0]["name"]}) for r, u in zip(base.tasks, rows, strict=True)])
         descriptions = {(m.name, t.name): t.description for m in modules for t in m.tasks}
         flagged = flag_tasks(base.tasks, descriptions, self._min_reliability)
         if not flagged:
@@ -75,7 +82,7 @@ class AgentWizardService:
         run = await self._recovery_agent.run(
             flagged, persona=persona, reasoning_effort=reasoning_effort, max_iterations=max_iterations
         )
-        merged, recovered = merge_recovered(base.tasks, run.derivations)
+        merged, recovered = merge_recovered(base.tasks, run.derivations, self._contradiction_threshold)
         log.info("agent_hours_merged", flagged=len(flagged), recovered=recovered, stopped_reason=run.stopped_reason)
         return AgentHoursResponse(
             tasks=merged,

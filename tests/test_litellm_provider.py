@@ -11,6 +11,7 @@ from app.config import Settings
 from app.exceptions import LLMProviderError
 from app.services.llm.base import GenerationMetrics
 from app.services.llm.factory import get_llm_provider
+from app.services.llm import litellm as litellm_module
 from app.services.llm.litellm import LiteLLMProvider
 
 _SECRET = "sk-SECRET123 raw provider detail"
@@ -371,3 +372,40 @@ def test_openai_retries_are_not_stacked_on_the_sdk_ones() -> None:
     anthropic_call, openai_call = fake.calls
     assert anthropic_call["num_retries"] == 3 and "max_retries" not in anthropic_call
     assert openai_call["max_retries"] == 3 and "num_retries" not in openai_call
+
+
+def test_a_truncated_stream_ends_in_an_error() -> None:
+    fake = FakeCompletion(iter([_chunk("| Backend | 60 |"), _chunk(finish="length"), _chunk(usage=(10, 99, 0))]))
+    received: list[str] = []
+    with pytest.raises(LLMProviderError, match="incompleta"):
+        for token in _provider(fake).stream("S", "U"):
+            received.append(token)
+    assert received == ["| Backend | 60 |"] and len(fake.calls) == 1
+
+
+def test_tokens_written_to_the_prompt_cache_are_priced(monkeypatch: pytest.MonkeyPatch) -> None:
+    priced: list[int] = []
+
+    def cost_per_token(**kwargs: Any) -> tuple[float, float]:
+        priced.append(kwargs["cache_creation_input_tokens"])
+        return 0.01, 0.02
+
+    monkeypatch.setattr(litellm, "cost_per_token", cost_per_token)
+    written = _response("ok")
+    written.usage.cache_creation_input_tokens = 80
+    last = _chunk(usage=(120, 30, 0))
+    last.usage.cache_creation_input_tokens = 70
+
+    _provider(FakeCompletion(written)).complete("S", "U")
+    list(_provider(FakeCompletion(iter([_chunk("hola"), last]))).stream("S", "U"))
+
+    assert priced == [80, 70]
+
+
+def test_an_empty_stream_is_still_a_billed_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded: list[tuple[int | None, int | None]] = []
+    monkeypatch.setattr(litellm_module, "record_llm_call", lambda tokens_in, tokens_out, _cost: recorded.append((tokens_in, tokens_out)))
+    fake = FakeCompletion(iter([_chunk(usage=(500, 0, 0))]), iter([_chunk("respaldo"), _chunk(usage=(10, 2, 0))]))
+
+    assert list(_provider(fake).stream("S", "U")) == ["respaldo"]
+    assert recorded == [(500, 0), (10, 2)]

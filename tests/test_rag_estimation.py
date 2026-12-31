@@ -5,12 +5,14 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
+from app import dependencies
 from app.dependencies import get_rag_estimation_service
-from app.embedding_pipeline.schemas import SearchHit, SearchResponse
+from app.embedding_pipeline.schemas import EmbeddedChunk, SearchHit, SearchResponse
 from app.exceptions import LLMProviderError
 from app.main import app
 from app.schemas.rag_estimation import RagEstimate
 from app.services.rag.estimator import RagEstimationService
+from tests.fakes_vector_store import FakeChunkStore, StoredDocument
 
 DESCRIPTION = "Portal interno para reservar salas con calendario y avisos por email."
 
@@ -167,3 +169,23 @@ def test_route_without_openai_key_is_500() -> None:
 def test_only_k_chunks_reach_the_model_even_if_the_retriever_returns_more() -> None:
     result = asyncio.run(_service(FakeRetriever([_hit(1), _hit(2), _hit(3)]), FakeStructured()).estimate(DESCRIPTION, k=1))
     assert result.retrieved_chunk_ids == [1]
+
+
+def test_the_retriever_can_serve_the_largest_k_of_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Embedder:
+        def embed_one(self, _text: str) -> list[float]:
+            return [1.0, 0.0]
+
+    class Reranker:
+        def score(self, _query: str, documents: list[str]) -> list[float]:
+            return [0.0] * len(documents)
+
+    chunks = [EmbeddedChunk(chunk_id=str(n), text=str(n), metadata={}, token_count=1, embedding=[1.0, 0.0]) for n in range(30)]
+    store = FakeChunkStore(documents=[StoredDocument(1, "doc", "historical_budget", {}, chunks)])
+    for name, value in {"get_openai_embedder": Embedder(), "get_chunk_store": store, "get_reranker": Reranker()}.items():
+        monkeypatch.setattr(dependencies, name, lambda value=value: value)
+
+    retriever = dependencies.get_rag_retriever.__wrapped__()  # not the cached instance
+    result = asyncio.run(_service(retriever, FakeStructured()).estimate(DESCRIPTION, k=20))
+
+    assert len(result.retrieved_chunk_ids) == 20

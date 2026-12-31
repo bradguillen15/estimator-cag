@@ -11,30 +11,45 @@ never stored in the graph state, because the run is genuinely mid-node at that p
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SupervisorEstimateRequest(BaseModel):
     transcript: str = Field(min_length=100, max_length=50_000)
     estimation_id: str | None = Field(
-        default=None, max_length=128, description="Checkpointer thread id suffix; an id that already has a run answers 409. Random when omitted."
+        default=None,
+        max_length=128,
+        pattern=r"^[^/\\\x00-\x1f]+$",  # it is part of the URL of the other endpoints
+        description="Checkpointer thread id suffix; an id that already has a run answers 409. Random when omitted.",
     )
 
 
 class _ComponentEdit(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1)
     estimated_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Echoed back when the reviewer edits the returned estimate.
+    category: str | None = None
+    reference_amounts: list[float] | None = None
+    reference_count: int | None = None
+    unbudgeted: bool | None = None
 
 
 class _Overrides(BaseModel):
-    model_config = ConfigDict(extra="allow")
-    components: list[_ComponentEdit] | None = None
+    model_config = ConfigDict(extra="forbid")
+    components: list[_ComponentEdit] | None = Field(default=None, min_length=1)
+    total_hours: float | None = None
+    contingency_factor: float | None = None
+    summary: str | None = None
+    range: dict[str, Any] | None = None
+    assumptions: list[str] | None = None
+    open_questions: list[str] | None = None
 
 
 class SupervisorResumeRequest(BaseModel):
     """The human's answer to the review gate. Typed (one gate, three verbs): a typo is a 422, never a silent approval."""
 
+    model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "adjust", "reject"]
     estimate_overrides: _Overrides | None = Field(
         default=None,
@@ -42,6 +57,12 @@ class SupervisorResumeRequest(BaseModel):
         "`components` recomputes `total_hours`.",
     )
     note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _overrides_need_adjust(self) -> "SupervisorResumeRequest":
+        if self.estimate_overrides is not None and self.decision != "adjust":
+            raise ValueError("estimate_overrides is only valid with decision 'adjust'")
+        return self
 
 
 class PendingReview(BaseModel):
@@ -62,8 +83,8 @@ class SupervisorRunState(BaseModel):
     """A snapshot of the run: paused for a human, or completed."""
 
     estimation_id: str
-    state: Literal["paused", "completed"]
-    status: str = Field(description="validated | needs_review | rejected | awaiting_human_review (derived while paused).")
+    state: Literal["running", "paused", "completed"]
+    status: str = Field(description="validated | needs_review | rejected | awaiting_human_review (derived while paused) | running (no outcome yet).")
     pending_review: PendingReview | None = None
 
     estimate: dict[str, Any] | None = Field(default=None, description="In engineer-hours; see services/graph/supervisor/agents.py.")

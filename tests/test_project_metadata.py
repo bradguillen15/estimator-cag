@@ -202,3 +202,10 @@ def test_session_turn_extracts_the_facts_in_the_requested_language(
     assert response.status_code == 200
     extraction_system = provider.calls[1][0]
     assert "`agreed_scope` in English" in extraction_system
+
+
+def test_null_technologies_do_not_discard_the_other_facts() -> None:
+    answer = '{"project_name": "Reservas", "mentioned_technologies": null, "agreed_scope": "Solo web"}'
+    updated = MetadataExtractor(ScriptedProvider(answer)).update(ProjectMetadata(), "desc", ESTIMATE)
+
+    assert (updated.project_name, updated.agreed_scope, updated.mentioned_technologies) == ("Reservas", "Solo web", [])

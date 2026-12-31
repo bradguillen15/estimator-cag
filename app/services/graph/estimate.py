@@ -10,6 +10,7 @@ The estimate shape::
      "total_engineer_hours", "total_engineer_days", "grounded_task_ratio", "confidence"}
 """
 
+import math
 from typing import Any
 
 HOURS_PER_DAY = 8.0
@@ -34,14 +35,18 @@ def modules_from_structure(structure: dict[str, Any] | None) -> list[dict[str, A
 
 def with_unique_task_names(modules: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Hours are matched by ``(module, task)``: a repeated name gets a number so it keeps its own hours."""
-    seen: dict[tuple[Any, Any], int] = {}
+    taken = {(module.get("name"), task.get("name")) for module in modules for task in module.get("tasks") or []}
+    used: set[tuple[Any, Any]] = set()
     out: list[dict[str, Any]] = []
     for module in modules:
         tasks = []
         for task in module.get("tasks") or []:
-            key = (module.get("name"), task.get("name"))
-            seen[key] = seen.get(key, 0) + 1
-            tasks.append(task if seen[key] == 1 else {**task, "name": f"{task.get('name')} ({seen[key]})"})
+            name, number = task.get("name"), 1
+            while (module.get("name"), name) in used or (number > 1 and (module.get("name"), name) in taken):
+                number += 1
+                name = f"{task.get('name')} ({number})"
+            used.add((module.get("name"), name))
+            tasks.append(task if number == 1 else {**task, "name": name})
         out.append({**module, "tasks": tasks})
     return out
 
@@ -66,7 +71,7 @@ def recompute_estimate_totals(modules: list[dict[str, Any]] | None) -> dict[str,
         confidence = "medium"
     return {
         "total_engineer_hours": round(total_hours, 1),
-        "total_engineer_days": round(total_hours / HOURS_PER_DAY),
+        "total_engineer_days": max(1, math.floor(total_hours / HOURS_PER_DAY + 0.5)) if total_hours else 0,
         "grounded_task_ratio": round(grounded / total_tasks, 3) if total_tasks else 0.0,
         "confidence": confidence,
     }

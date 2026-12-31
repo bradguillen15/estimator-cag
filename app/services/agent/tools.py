@@ -345,7 +345,7 @@ class AgentTools:
         filters = args.filters
         query = f"{args.query} ({filters.component_type})" if filters and filters.component_type else args.query
         response = await self._retriever.search(query=query, k=self._search_k, mode="vector", rerank=True)
-        unfiltered = [_item(hit) for hit in response.results]
+        unfiltered = [_item(hit) for hit in response.results[: self._search_k]]
         items = unfiltered
         if filters and filters.sectors:
             wanted = {sector.lower() for sector in filters.sectors}

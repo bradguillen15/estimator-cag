@@ -47,6 +47,7 @@ const es = {
 
   'form.description': 'Transcripción o descripción del proyecto',
   'form.description.min': 'mínimo {min}',
+  'form.description.max': 'demasiado largo, máximo {max}',
   'form.placeholder':
     'Ej.: Necesitamos un MVP web de e-commerce con catálogo, carrito, pagos y panel de administración…',
   'form.placeholder.followUp': 'Sigue la conversación: agrega alcance, cambia el equipo…',
@@ -165,6 +166,7 @@ const en: { [K in keyof typeof es]: string } = {
 
   'form.description': 'Transcript or project description',
   'form.description.min': 'minimum {min}',
+  'form.description.max': 'too long, maximum {max}',
   'form.placeholder':
     'e.g. We need a web e-commerce MVP with catalog, cart, payments and an admin panel…',
   'form.placeholder.followUp': 'Continue the conversation: add scope, change the team…',

@@ -62,7 +62,8 @@ const STORAGE_KEY = 'estimator.sessionId'
 
 function readStoredSessionId(): string | null {
   try {
-    return localStorage.getItem(STORAGE_KEY)
+    // This tab's conversation first; the shared value only seeds a new tab.
+    return sessionStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(STORAGE_KEY)
   } catch {
     return null
   }
@@ -70,6 +71,7 @@ function readStoredSessionId(): string | null {
 
 function writeStoredSessionId(id: string): void {
   try {
+    sessionStorage.setItem(STORAGE_KEY, id)
     localStorage.setItem(STORAGE_KEY, id)
   } catch {
     // Storage unavailable (private mode, blocked): resuming after a reload just won't work.
@@ -113,6 +115,8 @@ export function useSession() {
   const [error, setError] = useState<string | null>(null)
   const [session, setSession] = useState<SessionInfo>(NO_SESSION)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
+  // Bumped only when the user lands on another conversation, so the form survives a session being (re)created.
+  const [conversation, setConversation] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
   const sessionIdRef = useRef<string | null>(null)
   // Bumped on every (re)start so results of superseded session creations are ignored.
@@ -147,6 +151,7 @@ export function useSession() {
     sessionIdRef.current = detail.session_id
     writeStoredSessionId(detail.session_id)
     setSession({ id: detail.session_id, metadata: detail.project_metadata, turns: detail.history_turns, memory: memoryOf(detail) })
+    setConversation((n) => n + 1)
     setTurns(withLastAudience(toThreadTurns(detail), detail))
     setPending(null)
     setError(null)
@@ -279,6 +284,7 @@ export function useSession() {
 
   const newConversation = useCallback(async () => {
     const controller = abortInFlight()
+    setConversation((n) => n + 1)
     setTurns([])
     setPending(null)
     setError(null)
@@ -311,5 +317,5 @@ export function useSession() {
     [abortInFlight, adopt, refreshSessions],
   )
 
-  return { turns, pending, error, session, sessions, run, newConversation, selectSession }
+  return { conversation, turns, pending, error, session, sessions, run, newConversation, selectSession }
 }

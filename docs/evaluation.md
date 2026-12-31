@@ -35,7 +35,7 @@ uv run python -m evals.deployed.run --base-url http://localhost:8000 --limit 1  
 uv run python -m evals.deployed.run --base-url http://localhost:8000             # BILLED: 6 estimates
 ```
 
-Credentials are read from the environment, never from arguments:
+Credentials are read from the environment, never from arguments (a `--base-url` with a user or password is refused):
 
 | Target | Variables |
 |---|---|

@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas.sessions import ProjectMetadata
+from app.services.history_compression import HistoryCompressor
 from app.services.metadata_extractor import MetadataExtractor
 from app.services.sessions import ConversationHistory, Session, SessionStore
 from tests.conftest import VALID_REQUEST, FakeProvider
@@ -127,3 +128,32 @@ def test_simultaneous_turns_do_not_lose_each_others_facts(
         list(pool.map(lambda form: _post(client, session, data=form), turns))
 
     assert sorted(session.metadata.mentioned_technologies) == ["Kafka", "React"]
+
+
+def test_pii_in_a_file_name_is_redacted_in_every_later_turn(
+    client: TestClient, session_store: SessionStore, fake_provider: FakeProvider
+) -> None:
+    session = session_store.create()
+    pdf = ("attachments", ("ana@example.com.pdf", _pdf("Login with SSO"), "application/pdf"))
+
+    _post(client, session, data=FORM, files=[pdf])
+    _post(client, session, data=FORM)
+
+    assert "ana@example.com" not in str(fake_provider.message_calls[1])
+    assert "ana@example.com" not in client.get(f"/api/v1/sessions/{session.session_id}").text
+
+
+def test_simultaneous_turns_compress_the_history_one_at_a_time(
+    client: TestClient, session_store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow_compress(_self: HistoryCompressor, history: ConversationHistory, *_: object) -> None:
+        known = history.summary
+        time.sleep(0.1)  # the summarizer's LLM call
+        history.summary = known + "x"
+
+    monkeypatch.setattr(HistoryCompressor, "compress", slow_compress)
+    session = session_store.create()
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda _: _post(client, session, data=FORM), range(2)))
+
+    assert session.history.summary == "xx"

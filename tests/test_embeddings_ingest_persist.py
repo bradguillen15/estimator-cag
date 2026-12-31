@@ -140,3 +140,10 @@ def test_missing_openai_key_returns_503() -> None:
     response = TestClient(app).post("/embeddings/ingest", json=_payload())
 
     assert response.status_code == 503
+
+
+def test_characters_postgres_cannot_store_are_422_before_the_embedding() -> None:
+    store, embeddings, payload = FakeChunkStore(), _FakeEmbeddings(), _payload()
+    payload["content"]["components"][0]["description"] = "text\x00"
+    assert _client(store, embeddings).post("/embeddings/ingest", json=payload).status_code == 422
+    assert store.documents == []

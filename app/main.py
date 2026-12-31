@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.dependencies import get_catalog, get_graph_deps, get_supervisor_deps
+from app.dependencies import get_catalog, get_graph_deps, get_jobs_scope, get_supervisor_deps
 from app.embedding_pipeline.advanced_search_router import router as advanced_search_router
 from app.embedding_pipeline.index_router import router as index_router
 from app.embedding_pipeline.router import router as embeddings_router
@@ -111,6 +111,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         except Exception as exc:
             logger.error("catalog_load_failed", error=str(exc)[:400])
+        try:
+            with get_jobs_scope()() as repo:
+                if interrupted := repo.fail_interrupted():
+                    logger.warning("interrupted_jobs_failed", jobs=interrupted)
+        except Exception as exc:  # noqa: BLE001 - a missing Postgres must not take the whole API down.
+            logger.warning("interrupted_jobs_check_failed", error_type=type(exc).__name__)
         await _init_graphs(app, stack)
         yield
 

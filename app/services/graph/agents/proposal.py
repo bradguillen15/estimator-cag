@@ -32,7 +32,9 @@ async def build_proposal(
 ) -> CommercialProposal:
     """Raises ``LLMProviderError`` when the call fails or its answer does not validate."""
     system, user = render_graph_proposal_prompt(estimate, analysis_report)
-    return await asyncio.to_thread(provider.complete_structured, system, user, CommercialProposal, model)
+    proposal = await asyncio.to_thread(provider.complete_structured, system, user, CommercialProposal, model)
+    # The headline is the estimate's, whatever the model echoed.
+    return proposal.model_copy(update={"total_engineer_days": estimate.get("total_engineer_days")})
 
 
 async def proposal_agent(state: EstimationState, deps: GraphDeps) -> dict[str, Any]:

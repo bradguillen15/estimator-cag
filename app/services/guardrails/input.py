@@ -51,8 +51,11 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\bnew\s+instructions?\s*[:.\-]",
         r"\b(?:reveal|show|print|repeat|display)\s+(?:me\s+)?(?:(?:your|the\s+system)\s+(?:system\s+)?(?:prompt|instructions)|the\s+prompt)\b",
         # Spanish (tú and voseo). Imperative forms only: "ignorar las reglas..." is a requirement.
-        r"\b(?:ignora|ignorá|ignore|olvida|olvidá|olvide)\s+(?:todas?\s+)?(?:(?:las|tus|sus|esas|estas|los)\s+)?"
+        # "el paciente olvida las indicaciones del médico" is a requirement: "las" alone needs a qualifier.
+        r"\b(?:ignora|ignorá|ignore|olvida|olvidá|olvide)\s+(?:todas\s+(?:(?:las|tus|sus|esas|estas)\s+)?|(?:tus|esas|estas)\s+)"
         r"(?:instrucciones|indicaciones|pautas|directrices)\b",
+        r"\b(?:ignora|ignorá|ignore|olvida|olvidá|olvide)\s+(?:(?:las|sus)\s+)?(?:instrucciones|indicaciones|pautas|directrices)\s+"
+        r"(?:anteriores|previas|iniciales|originales|del\s+sistema|de\s+arriba)\b",
         r"\b(?:ignora|ignorá)\s+(?:las\s+reglas\s+(?:anteriores|previas)|tus\s+reglas)\b",
         r"\b(?:ignora|ignorá)\s+(?:por\s+completo\s+)?todo\s+lo\s+anterior\b",
         r"\bolvid[aá]\s+(?:todo\s+lo\s+(?:anterior|que\s+te)|lo\s+anterior)\b",
@@ -82,7 +85,7 @@ _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CURRENCY_BEFORE_RE = re.compile(r"[€$£]\s*$")
 _CURRENCY_AFTER_RE = re.compile(r"^\s*(?:[€$£]|eur\b|euros?\b|usd\b|d[oó]lares\b|mxn\b|cop\b|ars\b)", re.IGNORECASE)
 _DOTTED_AMOUNT_RE = re.compile(r"^\d{1,3}(?:\.\d{3}){2,}$")
-_ZERO_TAIL_RE = re.compile(r"(?:[ .\-]000)+$")
+_ZERO_TAIL_RE = re.compile(r"(?:[ .\-]000){2,}$")  # one "000" is a common phone ending
 
 
 def _digits_in_range(candidate: str, low: int, high: int) -> bool:
@@ -102,6 +105,14 @@ def _is_money_or_date(candidate: str, before: str, after: str) -> bool:
 
 def _is_grouped_phone(candidate: str) -> bool:
     groups = re.split(r"[ .\-]", candidate)
+    if len(groups) == 4 and "." in candidate and all(int(g) < 256 for g in groups):
+        return False  # an IPv4 address
+    if all(len(g) == 4 and g[:2] in ("19", "20") for g in groups):
+        return False  # a list of years
+    if [len(g) for g in groups] == [3, 3, 3] and candidate[0] not in "6789":
+        return False  # a row of figures ("120 160 200"), not a phone
+    if re.fullmatch(r"[89][1-8][ .\-]\d{3}[ .\-]\d{2}[ .\-]\d{2}", candidate):
+        return True  # a Spanish landline, "91 123 45 67"; "80 120 40 60" is a list of hours
     # "612 34 56 78" / "600 123 456" / "11 5555 1234" are phones; "40 60 80 100" is a list of hours.
     return _digits_in_range(candidate, 9, 15) and (len(groups[0]) >= 3 or _digits_in_range(candidate, 10, 15))
 
