@@ -66,4 +66,6 @@ embeddings would have to be paid again.
 
 ## 6. Confirm
 
+To see which route fails and since when, use the [log dashboard](../evaluation.md#dashboard) (free).
+
 Run `scripts/deploy/smoke_test.py` (free). With `--estimate` it also covers the LLM (billed).

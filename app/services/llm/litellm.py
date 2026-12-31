@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.exceptions import LLMProviderError
 from app.logging_config import estimate_cost_usd
+from app.request_metrics import record_llm_call
 from app.services.llm.base import GenerationMetrics, SchemaT
 
 logger = structlog.get_logger()
@@ -80,7 +81,20 @@ def _cost_usd(model: str, tokens_in: int | None, tokens_out: int | None, cached:
         )
         return round(input_cost + output_cost, 6)
     except Exception:
+        logger.warning("llm_price_unknown", model=model)  # the figure below is a generic guess
         return estimate_cost_usd(model.split("/", 1)[-1], tokens_in, tokens_out)
+
+
+def _record_usage(model: str, completion: Any) -> tuple[int | None, int | None, int | None, float | None]:
+    """``(tokens_in, tokens_out, cached, cost)`` of an answer, added to the request's totals before it is validated:
+    an empty, truncated or malformed answer is discarded, but it is billed."""
+    usage = getattr(completion, "usage", None)
+    tokens_in = usage.prompt_tokens if usage else None
+    tokens_out = usage.completion_tokens if usage else None
+    cached = _cached_tokens(usage)
+    cost = _cost_usd(model, tokens_in, tokens_out, cached)
+    record_llm_call(tokens_in, tokens_out, cost)
+    return tokens_in, tokens_out, cached, cost
 
 
 class LiteLLMProvider:
@@ -138,6 +152,7 @@ class LiteLLMProvider:
         for attempt, model in enumerate(self._models):
             try:
                 completion = self._call(model, messages)
+                tokens_in, tokens_out, cached, cost = _record_usage(model, completion)
                 content = completion.choices[0].message.content
                 if not content:
                     raise LLMProviderError("El proveedor LLM devolvió una respuesta vacía.")
@@ -148,12 +163,7 @@ class LiteLLMProvider:
                 call_logger.warning("llm_model_failed", failed_model=model, error_type=type(exc).__name__)
                 continue
 
-            usage = completion.usage
-            tokens_in = usage.prompt_tokens if usage else None
-            tokens_out = usage.completion_tokens if usage else None
-            cached = _cached_tokens(usage)
             latency_ms = round((perf_counter() - started_at) * 1000, 1)
-            cost = _cost_usd(model, tokens_in, tokens_out, cached)
             if metrics is not None:
                 metrics.model = model
                 metrics.input_tokens = tokens_in
@@ -199,6 +209,7 @@ class LiteLLMProvider:
         for attempt, candidate in enumerate(models):
             try:
                 completion = self._call(candidate, _messages(system_prompt, user_prompt), response_format=schema)
+                tokens_in, tokens_out, cached, cost = _record_usage(candidate, completion)
                 content = completion.choices[0].message.content
                 if not content:
                     raise LLMProviderError("El proveedor LLM devolvió una respuesta vacía.")
@@ -213,12 +224,7 @@ class LiteLLMProvider:
                 call_logger.warning("llm_model_failed", failed_model=candidate, error_type=type(exc).__name__)
                 continue
 
-            usage = completion.usage
-            tokens_in = usage.prompt_tokens if usage else None
-            tokens_out = usage.completion_tokens if usage else None
-            cached = _cached_tokens(usage)
             latency_ms = round((perf_counter() - started_at) * 1000, 1)
-            cost = _cost_usd(candidate, tokens_in, tokens_out, cached)
             if metrics is not None:
                 metrics.model = candidate
                 metrics.input_tokens = tokens_in
@@ -301,9 +307,10 @@ class LiteLLMProvider:
         finally:
             # Runs on completion, mid-stream errors and GeneratorExit (client disconnected).
             _close_stream(raw_stream)
+            cost = _cost_usd(served_model, tokens_in, tokens_out, cached)
+            record_llm_call(tokens_in, tokens_out, cost)
 
         latency_ms = round((perf_counter() - started_at) * 1000, 1)
-        cost = _cost_usd(served_model, tokens_in, tokens_out, cached)
         if metrics is not None:
             metrics.latency_seconds = latency_ms / 1000
             metrics.cost_usd = cost

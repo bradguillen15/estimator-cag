@@ -5,6 +5,7 @@ items may be typed SDK objects or plain dicts depending on the path LiteLLM took
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from time import perf_counter
 from typing import Any
 
 import litellm
@@ -12,8 +13,9 @@ import structlog
 from pydantic import BaseModel
 
 from app.exceptions import LLMProviderError
+from app.request_metrics import record_llm_call
 from app.services.llm.base import ResponsesTurn, ToolCall
-from app.services.llm.litellm import _to_provider_error
+from app.services.llm.litellm import _cost_usd, _to_provider_error
 
 logger = structlog.get_logger()
 
@@ -118,11 +120,25 @@ class LiteLLMResponsesProvider:
             params["text_format"] = text_format
 
         call = self._aresponses or litellm.aresponses
+        started_at = perf_counter()
         try:
             response = await call(**params)
-            return normalize_response(response)
+            turn = normalize_response(response)
         except LLMProviderError:
             raise
         except Exception as exc:
             logger.warning("llm_responses_failed", model=model, error_type=type(exc).__name__)
             raise _to_provider_error(exc) from exc
+        cached = _get(_get(_get(response, "usage"), "input_tokens_details"), "cached_tokens")
+        cost = _cost_usd(model, turn.input_tokens, turn.output_tokens, cached)
+        record_llm_call(turn.input_tokens, turn.output_tokens, cost)
+        logger.info(
+            "llm_call_completed",
+            served_model=model,
+            latency_ms=round((perf_counter() - started_at) * 1000, 1),
+            tokens_in=turn.input_tokens,
+            tokens_out=turn.output_tokens,
+            cached_tokens=cached,
+            cost_usd=cost,
+        )
+        return turn

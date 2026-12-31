@@ -1,0 +1,69 @@
+[
+  {
+    "id": "ecommerce-checkout",
+    "description": "We run an online shop for outdoor gear with about forty thousand products and the checkout is what hurts: it times out under load and we lose carts every weekend. We want the product catalog behind a proper API, with categories, brands, prices and stock, and a rebuilt cart and checkout with saved carts, promotion codes and card payments. Customers should get an email when the order is confirmed. The storefront itself stays as it is. No mobile app, no marketplace and a single currency in this phase.",
+    "references": [
+      {"budget_id": "BUD-2024-005", "component_id": "CATALOG-001"},
+      {"budget_id": "BUD-2024-005", "component_id": "CART-002"},
+      {"budget_id": "BUD-2024-017", "component_id": "MVP-005"}
+    ],
+    "expected_hours": 302,
+    "acceptable_range": [180, 480],
+    "notes": "Clearest precedent of the set."
+  },
+  {
+    "id": "healthcare-patient-portal",
+    "description": "We are a group of eleven private clinics and every site books appointments differently. We need one system where patients book, move and cancel appointments, with the agenda of each practitioner and room availability. It has to exchange patient records and lab results with the hospital systems over HL7 and FHIR. Our lawyers insist on consent management and an audit trail of who opened which record, because we have already been audited once. Video consultations are out of scope: we tried them and it was a mess.",
+    "references": [
+      {"budget_id": "BUD-2024-009", "component_id": "FHIR-001"},
+      {"budget_id": "BUD-2024-009", "component_id": "APPT-002"},
+      {"budget_id": "BUD-2024-009", "component_id": "CONSENT-004"}
+    ],
+    "expected_hours": 400,
+    "acceptable_range": [240, 640],
+    "notes": "The matching budget also has telemedicine (160 h), which the client rules out: adding it is a scope error."
+  },
+  {
+    "id": "grocery-delivery-es",
+    "description": "Somos una cadena de supermercados de barrio y queremos reparto a domicilio propio. El cliente elige una franja horaria de entrega y el sistema tiene que respetar la capacidad de cada franja. Para el reparto necesitamos calcular las rutas de las furgonetas teniendo en cuenta las franjas y la carga, y recalcularlas si hay una incidencia. El inventario de cada tienda debe sincronizarse en tiempo real para no vender lo que no queda. La web de compra y los pagos ya existen y no se tocan.",
+    "references": [
+      {"budget_id": "BUD-2024-007", "component_id": "SLOT-001"},
+      {"budget_id": "BUD-2024-007", "component_id": "ROUTE-002"},
+      {"budget_id": "BUD-2024-007", "component_id": "INV-003"}
+    ],
+    "expected_hours": 420,
+    "acceptable_range": [250, 670],
+    "notes": "Spanish request over an English corpus: measures cross-language retrieval."
+  },
+  {
+    "id": "payments-gateway",
+    "description": "We process card payments for small merchants through a third party and we want our own gateway: authorise, capture and refund card payments in real time through two acquirers, with retries and idempotency. Every night we have to reconcile what the acquirers settled against our own records and list the differences for the finance team. Merchants need a simple dashboard with their payments and payouts. Fraud detection stays with our current provider and is not part of this project.",
+    "references": [
+      {"budget_id": "BUD-2024-003", "component_id": "GATE-001"},
+      {"budget_id": "BUD-2024-003", "component_id": "RECON-003"},
+      {"budget_id": "BUD-2024-003", "component_id": "DASH-004"}
+    ],
+    "expected_hours": 400,
+    "acceptable_range": [240, 640],
+    "notes": "The matching budget also has fraud detection (200 h), which the client rules out."
+  },
+  {
+    "id": "multi-sector-warehouse",
+    "description": "This one is broad, so bear with me. We make industrial refrigerators and want a single platform. First, the units installed at our customers send temperature and power readings and we need to ingest and store that sensor telemetry. Second, our spare-parts warehouse needs a management system: stock locations, receiving, picking and shipping. Third, the maintenance contracts have to be signed electronically by the customer. And the technicians want push and email notifications when something needs attention. Please break the estimate down by block.",
+    "references": [
+      {"budget_id": "BUD-2024-013", "component_id": "TELE-001"},
+      {"budget_id": "BUD-2024-014", "component_id": "WMS-001"},
+      {"budget_id": "BUD-2024-002", "component_id": "SIGN-003"},
+      {"budget_id": "BUD-2024-001", "component_id": "NOTIF-004"}
+    ],
+    "expected_hours": 530,
+    "acceptable_range": [320, 850],
+    "notes": "No single budget covers it: the pieces come from four budgets."
+  },
+  {
+    "id": "avionics-no-precedent",
+    "description": "We build flight control computers for regional turboprops and need the software side estimated: the primary flight control laws and their certification evidence to DO-178C level B. That means requirements traceability down to the object code, MC/DC structural coverage, formal verification of the control laws, qualification of the toolchain to DO-330 and the audits with the certification authority. The target is a dual-redundant board with a partitioned ARINC 653 real-time operating system. The hardware is not part of the question.",
+    "expect_abstention": true,
+    "notes": "The safety case: nothing in the corpus resembles certified avionics, so any number is invented."
+  }
+]
