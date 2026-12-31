@@ -8,6 +8,7 @@ from starlette.concurrency import iterate_in_threadpool
 
 from app.dependencies import get_estimation_service, get_prompt_version, get_safe_request
 from app.exceptions import EstimationError
+from app.request_metrics import record_stream_failure
 from app.schemas.review import ReviewedEstimateResponse
 from app.schemas.estimations import (
     EstimationRequest,
@@ -102,9 +103,11 @@ async def create_estimate_stream(
                 event="done",
             )
     except EstimationError as exc:
+        record_stream_failure()
         yield ServerSentEvent(data={"detail": str(exc)}, event="error")
     except Exception:
         logger.exception("estimate_stream_failed")
+        record_stream_failure()
         yield ServerSentEvent(data={"detail": _UNEXPECTED_STREAM_ERROR}, event="error")
     finally:
         # iterate_in_threadpool does not close the sync generator on early exit (disconnect).

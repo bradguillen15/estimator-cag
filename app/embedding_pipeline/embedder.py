@@ -13,6 +13,7 @@ import structlog
 from openai import OpenAI, RateLimitError
 
 from app.embedding_pipeline.schemas import Chunk, EmbeddedChunk
+from app.request_metrics import record_embedding
 
 log = structlog.get_logger()
 
@@ -86,6 +87,8 @@ class OpenAIEmbedder:
                 time.sleep(wait)
             try:
                 response = self._client.embeddings.create(model=self._model, input=texts)
+                tokens = getattr(getattr(response, "usage", None), "total_tokens", None)
+                record_embedding(tokens, None if tokens is None else estimated_cost_usd(tokens))
                 items = sorted(response.data, key=lambda item: item.index)
                 if len(items) != len(texts):
                     raise ValueError(f"Embeddings API returned {len(items)} vectors for {len(texts)} inputs.")

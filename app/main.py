@@ -2,14 +2,12 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from app.config import settings
 from app.dependencies import get_catalog, get_graph_deps, get_supervisor_deps
@@ -33,6 +31,7 @@ from app.exceptions import (
 from app.logging_config import configure_logging
 from app.observability import configure_logfire
 from app.persistence.checkpointer import open_checkpointer
+from app.request_metrics import RequestContextMiddleware
 from app.security import ServiceTokenMiddleware
 from app.routers import (
     agent_estimations,
@@ -129,27 +128,10 @@ app = FastAPI(
 )
 
 
-class RequestContextMiddleware(BaseHTTPMiddleware):
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        structlog.contextvars.clear_contextvars()
-        structlog.contextvars.bind_contextvars(
-            request_id=str(uuid4()),
-            endpoint=request.url.path,
-        )
-        try:
-            return await call_next(request)
-        finally:
-            structlog.contextvars.clear_contextvars()
-
-
-app.add_middleware(RequestContextMiddleware)
 if settings.ai_service_token:
-    # Added last = outermost: an unauthenticated request is rejected before any other middleware or route runs.
     app.add_middleware(ServiceTokenMiddleware, token=settings.ai_service_token)
+# Added last = outermost: a request rejected by the token guard is counted too.
+app.add_middleware(RequestContextMiddleware)
 configure_logfire(app)
 app.include_router(health.router)
 app.include_router(estimations.router, prefix="/api/v1")
