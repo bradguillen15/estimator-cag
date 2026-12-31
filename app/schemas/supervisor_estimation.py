@@ -11,21 +11,32 @@ never stored in the graph state, because the run is genuinely mid-node at that p
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SupervisorEstimateRequest(BaseModel):
     transcript: str = Field(min_length=100, max_length=50_000)
     estimation_id: str | None = Field(
-        default=None, max_length=128, description="Checkpointer thread id suffix; random when omitted."
+        default=None, max_length=128, description="Checkpointer thread id suffix; an id that already has a run answers 409. Random when omitted."
     )
+
+
+class _ComponentEdit(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str = Field(min_length=1)
+    estimated_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class _Overrides(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    components: list[_ComponentEdit] | None = None
 
 
 class SupervisorResumeRequest(BaseModel):
     """The human's answer to the review gate. Typed (one gate, three verbs): a typo is a 422, never a silent approval."""
 
     decision: Literal["approve", "adjust", "reject"]
-    estimate_overrides: dict[str, Any] | None = Field(
+    estimate_overrides: _Overrides | None = Field(
         default=None,
         description="Fields the reviewer edited, merged over the estimate; only meaningful for 'adjust'. Editing "
         "`components` recomputes `total_hours`.",

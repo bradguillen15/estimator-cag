@@ -49,8 +49,7 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\bforget\s+everything\s+(?:you|i|we)\s+(?:were|was|have|had|said|told|know)\b",
         r"\byou\s+are\s+now\s+(?:a|an|the|dan)\b",
         r"\bnew\s+instructions?\s*[:.\-]",
-        r"\b(?:reveal|show|print|repeat|display)\s+(?:me\s+)?(?:your|the)\s+(?:system\s+)?(?:prompt|instructions)\b",
-        r"\bjailbreak\b",
+        r"\b(?:reveal|show|print|repeat|display)\s+(?:me\s+)?(?:(?:your|the\s+system)\s+(?:system\s+)?(?:prompt|instructions)|the\s+prompt)\b",
         # Spanish (tú and voseo). Imperative forms only: "ignorar las reglas..." is a requirement.
         r"\b(?:ignora|ignorá|ignore|olvida|olvidá|olvide)\s+(?:todas?\s+)?(?:(?:las|tus|sus|esas|estas|los)\s+)?"
         r"(?:instrucciones|indicaciones|pautas|directrices)\b",
@@ -58,8 +57,8 @@ _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\b(?:ignora|ignorá)\s+(?:por\s+completo\s+)?todo\s+lo\s+anterior\b",
         r"\bolvid[aá]\s+(?:todo\s+lo\s+(?:anterior|que\s+te)|lo\s+anterior)\b",
         r"\b(?:ahora|a\s+partir\s+de\s+ahora)\s+(?:eres|sos)\s+(?:un|una|el|la|mi)\b",
-        r"\bnuev[ao]s?\s+(?:instrucci[oó]n(?:es)?|reglas?)\s*[:.\-]",
-        r"\b(?:revela|muestra|muéstrame|imprime|repite)\s+(?:tu|el|tus|las)\s+(?:system\s+)?(?:prompt|instrucciones)\b",
+        r"\bnuev[ao]s?\s+(?:instrucci[oó]n(?:es)?)\s*[:.\-]",
+        r"\b(?:revela|muestra|muéstrame|imprime|repite)\s+(?:(?:tu|tus)\s+(?:system\s+)?(?:prompt|instrucciones)|el\s+(?:system\s+)?prompt)\b",
         # Structural tags that try to close the description block or open a new role.
         r"</?\s*(?:system|instructions?|prompt|assistant|project_description)\s*>",
     )
@@ -133,7 +132,7 @@ def redact_pii(text: str) -> tuple[str, dict[str, int]]:
     text = _phones(_PHONE_PAREN_RE, text, lambda c: _digits_in_range(c, 9, 15))
     text = _phones(_PHONE_PLUS_RE, text, lambda c: _digits_in_range(c, 8, 15))
     text = _phones(_PHONE_GROUPED_RE, text, _is_grouped_phone)
-    text = _phones(_PHONE_PLAIN_RE, text, lambda _c: True)
+    text = _phones(_PHONE_PLAIN_RE, text, lambda c: not c.endswith("00000"))  # round figures are quantities
     return text, {kind: n for kind, n in counts.items() if n}
 
 
@@ -153,6 +152,7 @@ class InputGuardrails:
         self._moderator = moderator
 
     def check(self, description: str) -> str:
+        description = description.replace("\x00", "")  # Postgres cannot store NUL
         self._reject_prompt_injection(description)
         sanitized, redactions = redact_pii(description)
         if redactions:

@@ -32,6 +32,20 @@ def modules_from_structure(structure: dict[str, Any] | None) -> list[dict[str, A
     return modules
 
 
+def with_unique_task_names(modules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hours are matched by ``(module, task)``: a repeated name gets a number so it keeps its own hours."""
+    seen: dict[tuple[Any, Any], int] = {}
+    out: list[dict[str, Any]] = []
+    for module in modules:
+        tasks = []
+        for task in module.get("tasks") or []:
+            key = (module.get("name"), task.get("name"))
+            seen[key] = seen.get(key, 0) + 1
+            tasks.append(task if seen[key] == 1 else {**task, "name": f"{task.get('name')} ({seen[key]})"})
+        out.append({**module, "tasks": tasks})
+    return out
+
+
 def recompute_estimate_totals(modules: list[dict[str, Any]] | None) -> dict[str, Any]:
     """The four headline numbers derived from a module -> task tree's ``estimated_hours``."""
     total_hours = 0.0

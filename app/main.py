@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import structlog
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -164,6 +165,12 @@ app.include_router(task_hours_router)
 
 
 # Domain error → HTTP status. Messages are client-safe; provider details stay in the logs.
+@app.exception_handler(RequestValidationError)
+async def _request_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    # Without the rejected value: a half emoji or a NaN cannot be written back as JSON and turned the 422 into a 500.
+    return JSONResponse(status_code=422, content={"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]})
+
+
 @app.exception_handler(PromptTemplateError)
 async def _prompt_template_error(_: Request, exc: PromptTemplateError) -> JSONResponse:
     return JSONResponse(status_code=500, content={"detail": str(exc)})

@@ -21,7 +21,7 @@ import structlog
 from langgraph.types import interrupt
 
 from app.services.graph.deps import GraphDeps
-from app.services.graph.estimate import apply_overrides, modules_from_structure
+from app.services.graph.estimate import apply_overrides, modules_from_structure, with_unique_task_names
 from app.services.graph.state import EstimationState
 
 log = structlog.get_logger()
@@ -42,7 +42,7 @@ async def human_gate_structure(state: EstimationState, deps: GraphDeps) -> dict[
     with logfire.span("node: human_gate_structure"):
         decision = decision or {}
         approved = bool(decision.get("approved", True))
-        modules = decision.get("modules") or modules_from_structure(state.get("structure"))
+        modules = with_unique_task_names(decision.get("modules") or modules_from_structure(state.get("structure")))
         log.info("graph_gate_structure_resumed", approved=approved, modules=len(modules))
         update: dict[str, Any] = {"approved_modules": modules, "gate1_decision": decision}
         if not approved:

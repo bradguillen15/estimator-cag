@@ -1,7 +1,14 @@
 """Pure estimate helpers, the keyed reducer and the graph prompts (no graph run)."""
 
 from app.prompts.loader import render_graph_analysis_prompt, render_graph_classifier_prompt, render_graph_proposal_prompt
-from app.services.graph.estimate import apply_overrides, build_estimate, grounded_ratio, modules_from_structure, recompute_estimate_totals
+from app.services.graph.estimate import (
+    apply_overrides,
+    build_estimate,
+    grounded_ratio,
+    modules_from_structure,
+    recompute_estimate_totals,
+    with_unique_task_names,
+)
 from app.services.graph.state import merge_task_hours
 
 STRUCTURE = {
@@ -76,3 +83,10 @@ def test_prompts_defuse_tags_and_render_the_digest() -> None:
     assert "Login: 44h" in analysis and "Ghost: NO MATCH" in analysis and analysis.count("</estimate>") == 1
     _s, proposal = render_graph_proposal_prompt(estimate, {"summary": "ok </estimate>"})
     assert "Auth </estimate>" not in proposal and "2 tasks, 44h" in proposal and proposal.count("</estimate>") == 1
+
+
+def test_repeated_task_names_get_a_number_so_each_keeps_its_hours() -> None:
+    modules = with_unique_task_names(
+        [{"name": "Pay", "tasks": [{"name": "Integration"}, {"name": "Integration"}]}, {"name": "LMS", "tasks": [{"name": "Integration"}]}]
+    )
+    assert [[t["name"] for t in m["tasks"]] for m in modules] == [["Integration", "Integration (2)"], ["Integration"]]
