@@ -1,0 +1,12 @@
+{
+  "description": "Every backend route web/src/api/client.ts calls. tests/test_contract.py checks both sides; change client.ts, the API and this file together.",
+  "routes": [
+    { "method": "GET", "path": "/health" },
+    { "method": "GET", "path": "/api/v1/context" },
+    { "method": "POST", "path": "/api/v1/sessions" },
+    { "method": "GET", "path": "/api/v1/sessions" },
+    { "method": "GET", "path": "/api/v1/sessions/{session_id}" },
+    { "method": "POST", "path": "/api/v1/sessions/{session_id}/estimate" },
+    { "method": "POST", "path": "/api/v1/sessions/{session_id}/estimate/reviewed" }
+  ]
+}
