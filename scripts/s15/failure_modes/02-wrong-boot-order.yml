@@ -1,0 +1,11 @@
+# FAILURE MODE 2: services start in the wrong order.
+# Symptom: `alembic upgrade head` cannot connect on the first `up`; the second one works.
+# Cause: the list form of depends_on waits for the container to exist, not for Postgres to accept connections.
+# Fix: `condition: service_healthy` plus a healthcheck in the dependency.
+services:
+  ai-service:
+    build: .
+    depends_on:
+      - estimator-postgres
+  estimator-postgres:
+    image: pgvector/pgvector:pg16

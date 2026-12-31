@@ -1,0 +1,8 @@
+# FAILURE MODE 3: a service cannot reach another one.
+# Symptom: connection refused at localhost:5433, although Postgres is up and the same URL works from the host.
+# Cause: inside a container, localhost is that container. Fix: the compose service name (estimator-postgres:5432).
+services:
+  ai-service:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://estimator:estimator@localhost:5433/estimator

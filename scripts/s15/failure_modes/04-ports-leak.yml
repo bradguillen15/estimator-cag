@@ -1,0 +1,10 @@
+# FAILURE MODE 4: the AI service is reachable when it must not be.
+# Symptom: none; `curl http://localhost:8000/health` answers 200 and it should be refused.
+# Cause: a `ports:` left over from debugging. For the data stores use docker-compose.dev.yml instead.
+services:
+  gateway:
+    build: { context: ., dockerfile: gateway/Dockerfile }
+    ports: ["3000:80"]
+  ai-service:
+    build: .
+    ports: ["8000:8000"]
