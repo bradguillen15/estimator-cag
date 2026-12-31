@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import type { EstimationInput, ResponseLanguage, SessionSummary } from './api/types'
 import { ConversationThread } from './components/ConversationThread'
-import { EstimateForm } from './components/EstimateForm'
+import { EstimateForm, PENDING_DRAFT_KEY } from './components/EstimateForm'
 import { ErrorAlert } from './components/EstimationResult'
 import { Sidebar } from './components/Sidebar'
 import { useSession } from './hooks/useSession'
@@ -20,6 +20,14 @@ export default function App() {
   const busy = pending?.status === 'loading'
   // Bumped after each successful send so the composer clears its draft.
   const [resetKey, setResetKey] = useState(0)
+
+  // The turn keeps running (and is billed) on the server: warn before a reload hides it.
+  useEffect(() => {
+    if (!busy) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [busy])
 
   return (
     <LocaleProvider locale={language}>
@@ -121,6 +129,7 @@ function AppShell({
             onSubmit={onSubmit}
             followUp={turns.length > 0}
             resetKey={resetKey}
+            storageKey={session.id ? `composer:${session.id}` : PENDING_DRAFT_KEY}
           />
           {error && <ErrorAlert message={error} />}
         </div>
