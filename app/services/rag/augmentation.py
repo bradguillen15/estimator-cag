@@ -2,7 +2,7 @@
 
 Two deterministic, free passes (no LLM), each switchable so it can be measured on its own:
 
-* ``compress_hit``: extractive compression. Keeps the lines that carry a figure or an id (the component name and hours
+* ``compress_hit``: extractive compression. Keeps the lines that carry a name, a figure or an id (the component name and hours
   the generator must ground on) and drops the filler, so the context buys more distinct sources.
 * ``reorder_edge_loaded``: a countermeasure to lost-in-the-middle. Puts the strongest sources at both ends of the
   context and buries the weakest in the middle.
@@ -18,10 +18,13 @@ from collections.abc import Sequence
 from app.embedding_pipeline.schemas import SearchHit
 
 
+_NAME_PREFIXES = ("[Project:", "Module:", "Component:")  # what the hours belong to
+
+
 def extract_key_points(content: str) -> str:
-    """Keeps the lines with a digit or a ``::`` token; never returns an empty string for non-empty content."""
+    """Keeps the project / module / component names and the lines with a digit or a ``::`` token; never returns an empty string for non-empty content."""
     lines = [line.strip() for line in content.splitlines() if line.strip()]
-    kept = [line for line in lines if any(ch.isdigit() for ch in line) or "::" in line]
+    kept = [line for line in lines if any(ch.isdigit() for ch in line) or "::" in line or line.startswith(_NAME_PREFIXES)]
     if not kept:
         kept = lines[:1]
     return "\n".join(kept)

@@ -356,3 +356,18 @@ def test_llm_models_can_be_a_comma_separated_string() -> None:
 def test_the_real_litellm_completion_is_blocked_in_tests() -> None:
     with pytest.raises(AssertionError, match="real LLM"):
         litellm.completion(model="openai/x", messages=[])
+
+
+def test_a_truncated_answer_is_an_error_not_an_estimate() -> None:
+    cut = _response("| Backend | 60 |")
+    cut.choices[0].finish_reason = "length"
+    with pytest.raises(LLMProviderError, match="incompleta"):
+        _provider(FakeCompletion(cut, cut)).complete("S", "U")
+
+
+def test_openai_retries_are_not_stacked_on_the_sdk_ones() -> None:
+    fake = FakeCompletion(_timeout(), _response("ok"))
+    _provider(fake).complete("S", "U")
+    anthropic_call, openai_call = fake.calls
+    assert anthropic_call["num_retries"] == 3 and "max_retries" not in anthropic_call
+    assert openai_call["max_retries"] == 3 and "num_retries" not in openai_call

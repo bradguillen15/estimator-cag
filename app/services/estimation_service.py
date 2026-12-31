@@ -296,9 +296,10 @@ class EstimationService:
             ),
         )
         self._history_compressor.compress(session.history, evicted, request.language.value, usage)
-        session.metadata = self._metadata_extractor.update(
-            session.metadata, request.description, text, request.language.value, usage
-        )
+        with session.lock:
+            session.metadata = self._metadata_extractor.update(
+                session.metadata, request.description, text, request.language.value, usage
+            )
         self._observe_session_turn(turn, request, session, usage, started_at)
 
     @staticmethod

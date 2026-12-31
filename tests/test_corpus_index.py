@@ -117,3 +117,11 @@ def test_endpoints_return_500_without_an_embedder(method: str, path: str) -> Non
 
 def test_empty_batch_is_a_422() -> None:
     assert _client(None).post("/embeddings/index/runs", json={"documents": []}).status_code == 422
+
+
+def test_a_finished_job_counts_the_skipped_documents_too() -> None:
+    service = _service(FakeChunkStore(), InMemoryJobsRepository())
+    client = _client(service)
+    for _ in range(2):  # the second run skips both
+        job_id = client.post("/embeddings/index/runs", json={"documents": _budgets(2)}).json()["job_id"]
+        assert client.get(f"/embeddings/index/jobs/{job_id}").json()["documents_processed"] == 2

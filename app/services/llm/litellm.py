@@ -112,7 +112,8 @@ class LiteLLMProvider:
             "messages": messages,
             "api_key": self._api_keys.get(prefix),
             "timeout": self._timeout,
-            "num_retries": self._retries,
+            # OpenAI: num_retries stacks on the SDK's own retries (5 calls instead of 3); the others ignore max_retries.
+            ("max_retries" if prefix == "openai" else "num_retries"): self._retries,
             "max_tokens": self._max_tokens,
             **extra,
         }
@@ -140,6 +141,8 @@ class LiteLLMProvider:
                 content = completion.choices[0].message.content
                 if not content:
                     raise LLMProviderError("El proveedor LLM devolvió una respuesta vacía.")
+                if completion.choices[0].finish_reason == "length":
+                    raise LLMProviderError("La estimación quedó incompleta. Inténtalo de nuevo o pide menos detalle.")
             except Exception as exc:
                 last_error = exc
                 call_logger.warning("llm_model_failed", failed_model=model, error_type=type(exc).__name__)
