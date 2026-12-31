@@ -151,6 +151,11 @@ CI builds both images on every PR, publishes them from `main`, and deploys only 
 UI and API ship in different images: a route used by `client.ts` must be in `docs/contract/web-consumed-routes.json` (`tests/test_contract.py`).
 Linux installs the CPU build of torch (`[tool.uv.sources]`).
 
+Evaluation of the running service (session 16, `evals/deployed/`, `docs/evaluation.md`): `run.py` sends `golden_set.json` over HTTP to `/api/v1/estimate/rag` (BILLED; `expected_hours` is the sum
+of the corpus components in `references`, checked by a test) and `dashboard.py` reads the JSON logs (free). The dashboard's only source is `request_completed`, one event per request from
+`RequestContextMiddleware` (`app/request_metrics.py`, pure ASGI, outermost). Code that calls a paid API must report it with `record_llm_call` / `record_embedding`, before validating the answer; a stream
+that fails after its 200 calls `record_stream_failure`.
+
 Everything in this document exists to keep that flow easy to extend (more providers, more endpoints,
 more context sources) **without rewriting it**.
 
@@ -205,6 +210,7 @@ app/
 ├── exceptions.py        # Domain errors (EstimationError → PromptTemplateError / LLMProviderError)
 ├── logging_config.py    # Structlog dual config (console / JSON) + cost helper
 ├── security.py          # ServiceTokenMiddleware: optional X-Service-Token guard (AI_SERVICE_TOKEN), /health stays open
+├── request_metrics.py   # Per-request accumulator (tokens, cost) + RequestContextMiddleware: request id and one `request_completed` event (no health probes)
 ├── observability.py     # Logfire boot (idempotent, never raises; exports only with LOGFIRE_TOKEN)
 ├── prompts/             # Jinja2 templates + loader (estimation/<version>/, metadata/<version>/)
 ├── routers/             # HTTP layer: parse, validate, delegate, map errors to status codes
@@ -248,6 +254,7 @@ tests/                   # pytest: prompts, schemas, provider (patched litellm.c
 
 evals/                   # Dev tool: golden_dataset.json, dataset.py, metrics.py, run.py (`pnpm evals`). May import app.*; app/ never imports evals
 evals/generation/        # RAG generation eval (session 11): samples.py (pure: rows, tables), stages.py (pure: stage configs, regression gate vs baseline.json), ragas_run.py (billed RAGAS run; `--config`, `--gate`, `--monitor`, `--compare`), REPORT.md; ground truth lives in evals/retrieval/golden_set.json; never part of pytest/CI
+evals/deployed/          # Session 16: golden set over HTTP (`run.py`, BILLED), scoring.py (pure), dashboard.py (free, reads the logs), reports/; never part of pytest/CI
 evals/stress/            # CAG stress-test harness (scenarios, metrics, run.py, REPORT.md); billed LLM calls, never part of pytest/CI
 
 web/src/                 # React UI — talks to the API over HTTP only, never imports Python
@@ -286,6 +293,7 @@ patch around it.
 | Input guardrails | `services/guardrails/input.py` | Run in the `get_safe_request` dependency (see §5.1), never inside a streaming handler |
 | DB access | `app/persistence/` | `sqlalchemy` / `psycopg` / `asyncpg` / `pgvector` imported only there; services see the `JobsRepository` / `MappingStore` / `ChunkStore` Protocols. The vector store is async (asyncpg, URL derived from `DATABASE_URL`); Alembic and the session 6 repositories stay sync |
 | Tracing (Logfire) | `observability.py` + `logfire.span` in `services/graph/agents/` | Booted once from `main.py`; failures are swallowed. `LOGFIRE_TOKEN` is read by the SDK itself, never by app code |
+| Cost and latency per request | `request_metrics.py` | The LLM layer and the embedders record every paid call; only the middleware emits the event. No-op outside a request |
 | Service token (gateway -> AI service) | `security.py` + `gateway/nginx.conf.template` | `AI_SERVICE_TOKEN` set = every request except `GET /health` and `GET /health/ready` needs a matching `X-Service-Token` (401, `hmac.compare_digest`); nginx injects it and overwrites any client value. Unset = no check (`pnpm dev`, tests). Never log it |
 | Env vars & secrets | `config.py` | `os.getenv` anywhere else is a bug |
 

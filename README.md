@@ -420,6 +420,16 @@ uv run python -m evals.generation.ragas_run --compare               # BILLED; ev
 
 `scripts/s11/demo_dangling_citation.py` shows the citation check offline (no LLM, no DB).
 
+## Evaluation and monitoring of the running service (session 16)
+
+`evals/deployed/` has a golden set that is sent over HTTP to a running service (local or deployed), and a dashboard with the
+latency, cost and error rate read from its logs. How to run and read them: [docs/evaluation.md](docs/evaluation.md).
+
+```bash
+uv run python -m evals.deployed.run --base-url http://localhost:8000 --limit 1      # BILLED: one estimate per case
+uv run python -m evals.deployed.dashboard --log-file ai.log --html dashboard.html   # free
+```
+
 ## Estimation agent (session 12)
 
 A hand-written agent loop (no framework) over the OpenAI Responses API turns a meeting transcript into an estimate. It
@@ -633,11 +643,11 @@ alembic/        # database migrations
 data/           # ingestion catalog, seed files and budgets_sample.json (embedding pipeline)
 web/src/        # React UI: api client, components, hooks
 tests/          # pytest
-evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness
+evals/          # golden dataset, metrics and CLI runner (real LLM calls; dev tool); stress/ harness; deployed/ golden set over HTTP and log dashboard
 gateway/        # nginx gateway image (serves web/dist, proxies the API, injects the service token)
 scripts/        # dev runner, CI scripts, ingestion/ demos and preflight, compare.py (cosine similarity), query_examples.py (semantic search), s08/ (HNSW measurement and maintenance tools), s12/ (agent runner, billed), s13/ (graph runner, billed), s14/ (supervisor runner, billed; failure_modes/ reproductions), s15/ (container failure modes), deploy/ (corpus dump and restore, server deploy, smoke test)
 deploy/         # production server: Caddyfile, bootstrap, systemd unit, .env template (with docker-compose.prod.yml)
-docs/           # deployment, CI/CD, runbook, UI-API contract, architecture diagrams, screenshots, sample descriptions
+docs/           # deployment, CI/CD, runbook, evaluation, UI-API contract, architecture diagrams, screenshots, sample descriptions
 ```
 
 ## Contributing
