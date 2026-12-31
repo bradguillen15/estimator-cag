@@ -55,7 +55,7 @@ async def recover_and_handover(state: EstimationState, deps: GraphDeps) -> Comma
         if flagged:
             log.info("graph_recovery_start", flagged=len(flagged), total=len(estimates))
             run = await deps.recovery_agent.run(flagged)
-            estimates, recovered = merge_recovered(estimates, run.derivations)
+            estimates, recovered = merge_recovered(estimates, run.derivations, deps.contradiction_threshold)
         merged = [estimate.model_dump() for estimate in estimates]
         estimate = build_estimate(approved, merged)
         log.info(

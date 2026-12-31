@@ -157,6 +157,7 @@ export function EstimateForm({ busy, onSubmit, followUp = false, resetKey = 0, s
         <span className={`font-mono text-xs font-normal tabular-nums ${length > 0 && !valid ? 'text-danger' : 'text-faint'}`}>
           {length} / {DESCRIPTION_MAX}
           {length > 0 && length < DESCRIPTION_MIN && ` · ${t('form.description.min', { min: DESCRIPTION_MIN })}`}
+          {length > DESCRIPTION_MAX && ` · ${t('form.description.max', { max: DESCRIPTION_MAX })}`}
         </span>
       </label>
       <textarea
@@ -164,7 +165,7 @@ export function EstimateForm({ busy, onSubmit, followUp = false, resetKey = 0, s
         value={description}
         onChange={(event) => setDescription(event.target.value)}
         onKeyDown={handleKeyDown}
-        maxLength={DESCRIPTION_MAX}
+        aria-invalid={length > DESCRIPTION_MAX}
         placeholder={t(followUp ? 'form.placeholder.followUp' : 'form.placeholder')}
         className={`${CONTROL} block min-h-[120px] resize-y px-3.5 py-3 leading-relaxed placeholder:text-faint`}
       />

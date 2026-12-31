@@ -124,6 +124,8 @@ class HoursRecoveryAgent:
         )
         trace = AgentTrace()
         derivations: dict[tuple[str, str], AgentTaskDerivation] = {}
+        allowed = {(t.module, t.task) for t in flagged}
+        found: dict[int, int] = {}  # chunk_id -> hours the searches of this run returned
         tokens = [0, 0]
         stopped: HoursStopReason = "completed"
 
@@ -149,7 +151,7 @@ class HoursRecoveryAgent:
                 log.warning("agent_max_iterations_reached", iterations=iterations, pending_calls=len(turn.tool_calls))
                 break
             outputs = await run_tool_calls(turn, trace, self._tools.dispatch)
-            _collect_derivations(turn, outputs, derivations)
+            _collect_derivations(turn, outputs, derivations, allowed, found)
             turn = count(
                 await self._provider.create_response(
                     model=self._model,
@@ -180,9 +182,19 @@ class HoursRecoveryAgent:
 
 
 def _collect_derivations(
-    turn: ResponsesTurn, outputs: list[dict[str, Any]], derivations: dict[tuple[str, str], AgentTaskDerivation]
+    turn: ResponsesTurn,
+    outputs: list[dict[str, Any]],
+    derivations: dict[tuple[str, str], AgentTaskDerivation],
+    allowed: set[tuple[str, str]],
+    found: dict[int, int],
 ) -> None:
-    """Keep every successful ``derive_task_hours`` result: the conductor merges these back over the baseline."""
+    """Keep every successful ``derive_task_hours`` result: the conductor merges these back over the baseline.
+
+    Only for a flagged task and only from analogs the searches really returned: the neighbours are model-written arguments.
+    """
+    for call, output in zip(turn.tool_calls, outputs, strict=True):
+        if call.name == "search_historical_tasks":
+            found.update({i["chunk_id"]: i["estimated_hours"] for i in json.loads(output["output"]).get("items") or []})
     for call, output in zip(turn.tool_calls, outputs, strict=True):
         if call.name != "derive_task_hours":
             continue
@@ -191,6 +203,9 @@ def _collect_derivations(
             continue
         key = (str(result.get("module", "")), str(result.get("task", "")))
         args = json.loads(call.arguments)  # valid: the dispatch above succeeded on it
+        if key not in allowed or any(found.get(n.get("source_id")) != n["estimated_hours"] for n in args["neighbors"]):
+            log.warning("agent_derivation_rejected", module=key[0], task=key[1], reason="unflagged task or unknown analogs")
+            continue
         derivations[key] = AgentTaskDerivation(
             module=key[0],
             task=key[1],

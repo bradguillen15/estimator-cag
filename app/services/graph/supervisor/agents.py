@@ -91,6 +91,14 @@ async def requirements_extractor(state: SupervisorState, deps: SupervisorDeps) -
         components: list[Component] = [
             {"name": c.name.strip(), "category": c.category.strip()} for c in classification.components if c.name.strip()
         ]
+        # References are matched by component name: a repeated name gets a number so it keeps its own.
+        names = [_norm(c["name"]) for c in components]
+        for index, component in enumerate(components):
+            number, name = 1, component["name"]
+            while _norm(name) in names[:index] or (number > 1 and _norm(name) in names):
+                number += 1
+                name = f"{component['name']} ({number})"
+            component["name"], names[index] = name, _norm(name)
         classify_row = record_model_action(
             "requirements_extractor",
             "classify_components",

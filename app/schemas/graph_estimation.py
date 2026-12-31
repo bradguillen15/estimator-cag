@@ -19,7 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field
 class GraphEstimateRequest(BaseModel):
     transcript: str = Field(min_length=100, max_length=50_000)
     estimation_id: str | None = Field(
-        default=None, max_length=128, description="Checkpointer thread id; an id that already has a run answers 409. Random when omitted."
+        default=None,
+        max_length=128,
+        pattern=r"^[^/\\\x00-\x1f]+$",  # it is part of the URL of the other endpoints
+        description="Checkpointer thread id; an id that already has a run answers 409. Random when omitted.",
     )
 
 
@@ -35,26 +38,37 @@ class GraphResumeRequest(BaseModel):
 
 
 class _TaskEdit(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1)
+    description: str | None = None
     estimated_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # Echoed back when the reviewer edits the returned estimate.
+    reliability: float | None = None
+    has_match: bool | None = None
+    hours_range: dict[str, Any] | None = None
 
 
 class _ModuleEdit(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1)
+    description: str | None = None
     tasks: list[_TaskEdit] = Field(default_factory=list)
 
 
 class _Overrides(BaseModel):
-    model_config = ConfigDict(extra="allow")
-    modules: list[_ModuleEdit] | None = None
+    model_config = ConfigDict(extra="forbid")
+    modules: list[_ModuleEdit] | None = Field(default=None, min_length=1)
+    # Echoed back with the estimate; always recomputed from ``modules``.
+    total_engineer_hours: float | None = None
+    total_engineer_days: float | None = None
+    grounded_task_ratio: float | None = None
+    confidence: str | None = None
 
 
 class StructureDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approved: bool = True
-    modules: list[_ModuleEdit] | None = None
+    modules: list[_ModuleEdit] | None = Field(default=None, min_length=1)
 
 
 class FinalDecision(BaseModel):

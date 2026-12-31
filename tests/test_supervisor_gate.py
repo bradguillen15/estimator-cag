@@ -97,3 +97,17 @@ def test_a_gate_that_does_not_trigger_completes_the_run() -> None:
     graph = make_graph()
     snapshot = asyncio.run(start(graph))
     assert snapshot.next == () and snapshot.values["status"] == "validated" and snapshot.values["needs_human_review"] is False
+
+
+def test_an_adjusted_estimate_drops_what_described_the_old_one() -> None:
+    state: Any = {
+        "estimate": {
+            "components": [{"name": "A", "estimated_hours": 100.0}],
+            "total_hours": 100.0,
+            "summary": "total=100h",
+            "range": {"low": 80, "high": 130},
+        }
+    }
+    overrides = {"components": [{"name": "A", "estimated_hours": 40.0}], "range": {"low": 80, "high": 130}, "summary": "total=100h"}
+    adjusted, _ = apply_decision(state, {"decision": "adjust", "estimate_overrides": overrides})
+    assert adjusted["total_hours"] == 40.0 and "range" not in adjusted and "40.0h" in adjusted["summary"]

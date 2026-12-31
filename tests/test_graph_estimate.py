@@ -49,6 +49,13 @@ def test_totals_hours_days_ratio_and_confidence() -> None:
     }
 
 
+def test_half_days_round_up_and_any_work_is_at_least_a_day() -> None:
+    def days(hours: int) -> int:
+        return recompute_estimate_totals([{"name": "M", "tasks": [{"name": "t", "estimated_hours": hours}]}])["total_engineer_days"]
+
+    assert [days(hours) for hours in (1, 4, 12, 20, 8)] == [1, 1, 2, 3, 1]
+
+
 def test_build_estimate_grafts_rows_and_never_invents_hours() -> None:
     approved = modules_from_structure(STRUCTURE)
     rows = [{"module": "Auth", "task": "Login", "estimated_hours": 44, "reliability": 0.8, "has_match": True}]
@@ -90,3 +97,9 @@ def test_repeated_task_names_get_a_number_so_each_keeps_its_hours() -> None:
         [{"name": "Pay", "tasks": [{"name": "Integration"}, {"name": "Integration"}]}, {"name": "LMS", "tasks": [{"name": "Integration"}]}]
     )
     assert [[t["name"] for t in m["tasks"]] for m in modules] == [["Integration", "Integration (2)"], ["Integration"]]
+
+
+def test_a_numbered_name_that_already_exists_is_not_reused() -> None:
+    names = ["Integration", "Integration (2)", "Integration"]
+    [module] = with_unique_task_names([{"name": "Pay", "tasks": [{"name": name} for name in names]}])
+    assert [task["name"] for task in module["tasks"]] == ["Integration", "Integration (2)", "Integration (3)"]

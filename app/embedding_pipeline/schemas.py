@@ -10,9 +10,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # Closed universe of client sectors present in the sample dataset. Kept as a
 # Literal so a typo or an unexpected sector fails validation loudly instead of
@@ -39,6 +39,24 @@ Sector = Literal[
     "government",
 ]
 Complexity = Literal["low", "medium", "high"]
+
+
+def _storable(value: Any) -> Any:
+    """Postgres cannot store NUL nor half a surrogate pair: a 422 here instead of a 500 (or a failed job) later."""
+    if isinstance(value, str):
+        if "\x00" in value or any("\ud800" <= char <= "\udfff" for char in value):
+            raise ValueError("Text contains characters that cannot be stored.")
+    elif isinstance(value, dict):
+        for item in value.values():
+            _storable(item)
+    elif isinstance(value, list):
+        for item in value:
+            _storable(item)
+    return value
+
+
+class _TextModel(BaseModel):
+    _check_text = model_validator(mode="before")(_storable)
 
 
 class ClientMetadata(BaseModel):
@@ -68,7 +86,7 @@ class BudgetComponent(BaseModel):
     )
 
 
-class Budget(BaseModel):
+class Budget(_TextModel):
     """A complete historical budget with its components."""
 
     budget_id: str = Field(description="Stable budget id, e.g. 'BUD-2024-014'.")
@@ -101,7 +119,7 @@ class EmbeddedChunk(Chunk):
     )
 
 
-class IngestRequest(BaseModel):
+class IngestRequest(_TextModel):
     """Payload for ``POST /embeddings/ingest``: one request = one document.
 
     ``content`` is validated as a :class:`Budget`, so a malformed budget is a 422 before the database or the
@@ -124,7 +142,7 @@ class IngestResponse(BaseModel):
     ingestion_time_ms: int = Field(ge=0, description="Wall-clock ingest time.")
 
 
-class SearchRequest(BaseModel):
+class SearchRequest(_TextModel):
     """Payload for ``POST /search``."""
 
     query: str = Field(min_length=1, max_length=2000, description="Free-text semantic query.")
@@ -188,7 +206,7 @@ class CollectionHit(SearchHit):
     score: float | None = Field(default=None, description="Final ranking score (rerank sigmoid x decay, else positional).")
 
 
-class AdvancedSearchRequest(BaseModel):
+class AdvancedSearchRequest(_TextModel):
     """Payload for ``POST /search/advanced``. A ``None`` toggle means "use the setting"."""
 
     query: str = Field(min_length=1, max_length=2000, description="Free-text query.")

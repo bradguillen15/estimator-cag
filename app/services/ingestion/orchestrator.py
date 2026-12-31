@@ -51,14 +51,16 @@ def ingest_source(
     bound.info("ingestion.started", format=source.format)
 
     documents: list[Document] = []
+    where = source_name
     try:
         parser = registry.get(source.format)
         context = ParseContext(source=source, source_version=catalog.version, ingested_at=datetime.now(UTC))
         for blob in loader.iter_blobs(source.location, {source.format}):
+            where = blob.relative_path
             documents.extend(parser.parse(blob, context))
     except Exception as exc:
         bound.error("ingestion.failed", error=str(exc))
-        jobs_repo.mark_failed(job_id, error_message=str(exc))
+        jobs_repo.mark_failed(job_id, error_message=f"{type(exc).__name__} in {where}")
         raise
 
     jobs_repo.mark_completed(job_id, documents_count=len(documents))
@@ -107,7 +109,7 @@ class IngestionService:
         except Exception as exc:
             # ingest_source already marked the job failed for parse/load errors; this covers the rest.
             log.error("ingestion_background_failed", job_id=str(job_id), source_name=source_name, error=str(exc)[:400])
-            self._mark_failed_best_effort(job_id, str(exc))
+            self._mark_failed_best_effort(job_id, type(exc).__name__)
 
     def get_job(self, job_id: uuid.UUID) -> Job:
         with self._jobs_scope() as repo:

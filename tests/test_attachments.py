@@ -4,7 +4,10 @@ import io
 
 import pytest
 from docx import Document
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
 
 from app.exceptions import AttachmentError
 from app.prompts.loader import render_estimation_prompt
@@ -67,6 +70,41 @@ def test_extracts_docx_paragraphs_and_tables() -> None:
 
     assert "Scope: mobile app" in text
     assert "Module | Payments" in text
+
+
+def test_docx_text_keeps_document_order_insertions_and_content_controls() -> None:
+    document = Document()
+    document.add_paragraph("Before the table")
+    document.add_table(rows=1, cols=1).cell(0, 0).text = "Table cell"
+    document.add_paragraph("After the table")
+    body = document.element.body
+    for xml in (
+        "<w:p {ns}><w:ins w:id='1' w:author='a'><w:r><w:t>Inserted scope</w:t></w:r></w:ins>"
+        "<w:del w:id='2' w:author='a'><w:r><w:delText>Deleted scope</w:delText></w:r></w:del>"
+        "<w:moveFrom w:id='3' w:author='a'><w:r><w:t>Old place</w:t></w:r></w:moveFrom></w:p>",
+        "<w:sdt {ns}><w:sdtContent><w:p><w:r><w:t>Content</w:t><w:tab/><w:t>control</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+    ):
+        body.insert(len(body) - 1, parse_xml(xml.format(ns=nsdecls("w"))))
+    out = io.BytesIO()
+    document.save(out)
+
+    lines = extract_text("spec.docx", out.getvalue()).split("\n")
+
+    assert lines == ["Before the table", "Table cell", "After the table", "Inserted scope", "Content\tcontrol"]
+
+
+def _encrypted(user_password: str) -> bytes:
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(_pdf("Login with SSO"))))
+    writer.encrypt(user_password=user_password, owner_password="owner", algorithm="RC4-128")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_only_a_pdf_that_needs_a_password_to_open_is_rejected() -> None:
+    assert "Login with SSO" in extract_text("restricted.pdf", _encrypted(""))
+    with pytest.raises(AttachmentError, match="contraseña"):
+        extract_text("locked.pdf", _encrypted("secret"))
 
 
 @pytest.mark.parametrize(
@@ -227,3 +265,16 @@ def test_missing_typed_fields_are_422(client: TestClient, session_store: Session
     response = client.post(_url(session_store), data={"transcript": FORM["transcript"]})
 
     assert response.status_code == 422
+
+
+def test_a_line_break_counts_as_one_character(client: TestClient, session_store: SessionStore, fake_provider: FakeProvider) -> None:
+    text = "\n".join(["x" * 99] * 200)  # 19 999 characters as typed; browsers send CRLF
+    response = client.post(_url(session_store), data={**FORM, "transcript": text.replace("\n", "\r\n")})
+
+    assert response.status_code == 200
+    assert "\r" not in fake_provider.calls[0][1]
+
+
+def test_a_blank_transcript_is_422(client: TestClient, session_store: SessionStore, fake_provider: FakeProvider) -> None:
+    assert client.post(_url(session_store), data={**FORM, "transcript": " " * 30}).status_code == 422
+    assert fake_provider.calls == []

@@ -80,6 +80,24 @@ describe('EstimationResult', () => {
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
   })
 
+  it('copies without the Clipboard API (plain HTTP)', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    let copied = ''
+    const execCommand = vi.fn(() => {
+      copied = (document.activeElement as HTMLTextAreaElement).value
+      return true
+    })
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+    withLocale(<EstimationResult state={done(MARKDOWN)} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /copiar/i }))
+
+    expect(await screen.findByRole('button', { name: /copiado/i })).toBeInTheDocument()
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(copied).toBe(MARKDOWN)
+    expect(document.querySelector('textarea')).toBeNull()
+  })
+
   it('offers no copy button while the estimate is still loading', () => {
     withLocale(<EstimationResult state={loading} />, 'en')
     expect(screen.queryByRole('button', { name: 'Copy estimate' })).not.toBeInTheDocument()

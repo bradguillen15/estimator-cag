@@ -130,3 +130,11 @@ def test_a_failing_search_is_soft_for_the_other_components() -> None:
     assert [r["outcome"] for r in values["agent_contributions"] if r["agent"] == "budget_searcher"] == ["error", "error"]
     assert len([e for e in values["errors"] if "budget search failed" in e]) == 2
     assert values["estimate"]["total_hours"] == 0.0  # still estimated, flagged ungrounded
+
+
+def test_repeated_component_names_get_a_number_so_each_keeps_its_references() -> None:
+    provider = ScriptedProvider(components=[("API", "backend"), ("api ", "integration"), ("API (2)", "backend")])
+    tools = FakeTools({"API": [100], "api (3)": [40], "API (2)": [60]})
+    values = asyncio.run(start(make_graph(make_deps(provider, tools)))).values
+    assert [c["name"] for c in values["components"]] == ["API", "api (3)", "API (2)"]
+    assert [c["reference_amounts"] for c in values["estimate"]["components"]] == [[100], [40], [60]]

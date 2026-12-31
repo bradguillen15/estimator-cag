@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.dependencies import get_agent_wizard_service
 from app.embedding_pipeline.schemas import (
     HourRange,
+    SearchHit,
     TaskHoursEstimate,
     TaskHoursModuleInput,
     TaskHoursResult,
@@ -66,13 +67,19 @@ class FakeBaseline:
         return TaskHoursResult(tasks=self.rows)
 
 
-def _service(provider: ScriptedProvider, baseline: FakeBaseline | None = None) -> AgentWizardService:
-    tools = TaskHoursTools(FakeTaskSearch([_task_hit(1, 40), _task_hit(2, 60)]), distance_weighted_consensus)
+def _service(
+    provider: ScriptedProvider,
+    baseline: FakeBaseline | None = None,
+    hits: list[SearchHit] | None = None,
+    contradiction_threshold: float | None = None,
+) -> AgentWizardService:
+    tools = TaskHoursTools(FakeTaskSearch(hits or [_task_hit(1, 40), _task_hit(2, 60)]), distance_weighted_consensus)
     return AgentWizardService(
         structure_agent=StructureAgent(provider, model="openai/gpt-5"),
         recovery_agent=HoursRecoveryAgent(provider, tools, model="openai/gpt-5"),
         baseline=baseline or FakeBaseline(),
         min_reliability=0.35,
+        contradiction_threshold=contradiction_threshold,
     )
 
 
@@ -107,6 +114,23 @@ def test_hours_merges_only_what_the_agent_grounded() -> None:
     # The agent was asked only about the three flagged tasks, with the reason it was flagged.
     prompt = provider.calls[0]["input"][0]["content"]
     assert "Ghost" in prompt and "Weak" in prompt and "Split" in prompt and "Login" not in prompt and "Solid" not in prompt
+
+
+def test_recovered_hours_whose_analogs_disagree_keep_a_range() -> None:
+    neighbors = [{**_neighbors()[0], "estimated_hours": 40}, {**_neighbors()[1], "estimated_hours": 90}]
+    script = _recovery_script()
+    script[1] = _turn(2, _call("derive_task_hours", "c2", {"module": "Auth", "task": "Ghost", "neighbors": neighbors}))
+    service = _service(ScriptedProvider(script), hits=[_task_hit(1, 40), _task_hit(2, 90)], contradiction_threshold=0.3)
+    ghost = asyncio.run(service.estimate_hours(_MODULES)).tasks[1]
+    assert ghost.hours_range is not None and (ghost.hours_range.low, ghost.hours_range.high) == (40, 90)
+
+
+def test_repeated_task_names_keep_their_own_hours() -> None:
+    modules = [TaskHoursModuleInput(name="Auth", tasks=[TaskHoursTaskInput(name="Ghost"), TaskHoursTaskInput(name="Ghost")])]
+    rows = [_baseline_rows()[1], _baseline_rows()[1]]
+    response = asyncio.run(_service(ScriptedProvider(_recovery_script()), FakeBaseline(rows)).estimate_hours(modules))
+    assert [(row.task, row.estimated_hours) for row in response.tasks] == [("Ghost", 50), ("Ghost (2)", None)]
+    assert (response.flagged, response.recovered) == (2, 1)
 
 
 def test_hours_never_invokes_the_agent_when_nothing_is_flagged() -> None:
@@ -220,3 +244,4 @@ def test_dependency_wires_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     recovery = service._recovery_agent  # noqa: SLF001
     assert (recovery._model, recovery._max_iterations) == (dependencies.settings.agent_model, dependencies.settings.agent_max_iterations)  # noqa: SLF001
     assert service._min_reliability == dependencies.settings.agent_recovery_min_reliability  # noqa: SLF001
+    assert service._contradiction_threshold == dependencies.settings.synthesis_contradiction_threshold  # noqa: SLF001

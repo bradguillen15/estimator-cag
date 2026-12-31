@@ -11,12 +11,14 @@ are rejected rather than silently estimated without their content.
 
 import io
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
+from typing import Any
 
 import structlog
 from docx import Document
+from docx.oxml.ns import qn
 from pypdf import PdfReader
 
 from app.exceptions import AttachmentError
@@ -107,18 +109,37 @@ def _extractor_for(filename: str, content: bytes) -> Callable[[bytes], str]:
 
 def _pdf_text(content: bytes) -> str:
     reader = PdfReader(io.BytesIO(content))
-    if reader.is_encrypted:
+    if reader.is_encrypted and not reader.decrypt(""):  # "" opens files that only restrict printing or editing
         raise AttachmentError("Los PDF protegidos con contraseña no están soportados.")
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
 def _docx_text(content: bytes) -> str:
     document = Document(io.BytesIO(content))
-    lines = [paragraph.text for paragraph in document.paragraphs]
-    for table in document.tables:
-        for row in table.rows:
-            lines.append(" | ".join(cell.text for cell in row.cells))
-    return "\n".join(lines)
+    return "\n".join(_block_lines(document.element.body))
+
+
+_INLINE_TEXT = {qn("w:tab"): "\t", qn("w:br"): "\n", qn("w:cr"): "\n", qn("w:noBreakHyphen"): "-"}
+# Moved text is still stored at its old place, and a text box is stored twice (the second copy is for old Word versions).
+_RUN_CONTENT = (
+    ".//w:r/*[self::w:t or self::w:tab or self::w:br or self::w:cr or self::w:noBreakHyphen]"
+    "[not(ancestor::w:moveFrom) and not(ancestor::*[local-name()='Fallback'])]"
+)
+
+
+def _block_lines(parent: Any) -> Iterator[str]:
+    """Paragraphs and table rows in document order, including content controls and tracked insertions,
+    which ``Document.paragraphs`` skips."""
+    for block in parent.iterchildren():
+        if block.tag == qn("w:p"):
+            yield "".join(
+                (node.text or "") if node.tag == qn("w:t") else _INLINE_TEXT[node.tag] for node in block.xpath(_RUN_CONTENT)
+            )
+        elif block.tag == qn("w:tbl"):
+            for row in block.xpath("./w:tr | ./w:sdt/w:sdtContent/w:tr"):
+                yield " | ".join("\n".join(_block_lines(cell)) for cell in row.xpath("./w:tc | ./w:sdt/w:sdtContent/w:tc"))
+        elif block.tag in (qn("w:sdt"), qn("w:sdtContent"), qn("w:ins")):
+            yield from _block_lines(block)
 
 
 def display_name(filename: str) -> str:

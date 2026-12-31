@@ -177,6 +177,8 @@ class PostgresChunkStore:
         """
         stmt = _search_statement(query_vector, k, collection, chunk_types)
         async with self._session_factory() as session:
+            # An HNSW scan returns at most ef_search rows (40 by default), whatever the LIMIT says.
+            await session.execute(text(f"SET LOCAL hnsw.ef_search = {min(max(int(k), 40), 1000)}"))
             rows = (await session.execute(stmt)).all()
         return [
             SearchHit(

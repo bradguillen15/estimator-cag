@@ -1,5 +1,6 @@
 """The supervisor endpoints: gate, guardrails, 503, run, pause, state, resume, 409/404 (real graph, in-memory saver)."""
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
@@ -14,7 +15,7 @@ from app.main import app
 from app.prompts.loader import render_supervisor_classification_prompt, render_supervisor_extraction_prompt
 from app.routers.run_guard import exclusive_run
 from tests import graph_fakes
-from tests.supervisor_fakes import TRANSCRIPT, FakeTools, make_deps, make_graph
+from tests.supervisor_fakes import TRANSCRIPT, FakeTools, ScriptedProvider, config, make_deps, make_graph
 
 URL = "/api/v1/estimate/supervisor"
 BODY = {"transcript": TRANSCRIPT, "estimation_id": "sup-1"}
@@ -151,16 +152,12 @@ def test_the_thread_id_is_namespaced(client: TestClient) -> None:
     client.post(URL, json=BODY)
     snapshot_config = {"configurable": {"thread_id": "s14:sup-1"}}
     plain_config = {"configurable": {"thread_id": "sup-1"}}
-    import asyncio
-
     graph = app.state.supervisor_graph
     assert asyncio.run(graph.aget_state(snapshot_config)).values
     assert not asyncio.run(graph.aget_state(plain_config)).values
 
 
 def test_a_failing_agent_is_a_completed_needs_review_run_not_a_500(enabled: None) -> None:
-    from tests.supervisor_fakes import ScriptedProvider
-
     app.state.supervisor_graph = make_graph(make_deps(ScriptedProvider(extraction_failures=99)))
     response = TestClient(app).post(URL, json=BODY)
     assert response.status_code == 200
@@ -234,15 +231,11 @@ async def _init(monkeypatch: pytest.MonkeyPatch, *, graph_flag: bool, supervisor
 
 
 def test_lifespan_opens_nothing_when_both_flags_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
-
     probe, opened = asyncio.run(_init(monkeypatch, graph_flag=False, supervisor_flag=False, graph_deps="g", supervisor_deps="s"))
     assert opened.count == 0 and probe.state.graph is None and probe.state.supervisor_graph is None
 
 
 def test_lifespan_opens_one_checkpointer_when_either_flag_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
-
     probe, opened = asyncio.run(_init(monkeypatch, graph_flag=False, supervisor_flag=True, graph_deps="g", supervisor_deps="s"))
     assert opened.count == 1 and probe.state.graph is None and probe.state.supervisor_graph == ("supervisor", "s", "saver")
 
@@ -255,8 +248,6 @@ def test_lifespan_opens_one_checkpointer_when_either_flag_is_on(monkeypatch: pyt
 
 
 def test_lifespan_builds_each_graph_in_its_own_try_except(monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
-
     probe, opened = asyncio.run(
         _init(monkeypatch, graph_flag=True, supervisor_flag=True, graph_deps="g", supervisor_deps="s", build_graph_error=True)
     )
@@ -286,3 +277,48 @@ def test_a_decision_while_another_is_running_is_409(paused_client: TestClient) -
     paused_client.post(URL, json=BODY)
     with exclusive_run("s14:sup-1"):
         assert paused_client.post(f"{URL}/sup-1/resume", json={"decision": "approve"}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {"decision": "approve", "estimate_overrides": {"components": [{"name": "Login", "estimated_hours": 5}]}},
+        {"decision": "approve", "coment": "typo"},
+        {"decision": "adjust", "estimate_overrides": {"components": []}},
+        {"decision": "adjust", "estimate_overrides": {"components": [{"name": "Login", "hours": 5}]}},
+        {"decision": "adjust", "estimate_overrides": {"total": 5}},
+    ],
+)
+def test_an_edit_that_would_be_ignored_is_422(paused_client: TestClient, decision: dict[str, Any]) -> None:
+    paused_client.post(URL, json=BODY)
+    assert paused_client.post(f"{URL}/sup-1/resume", json=decision).status_code == 422
+    assert paused_client.get(f"{URL}/sup-1/state").json()["state"] == "paused"
+
+
+def test_the_returned_estimate_can_be_edited_and_sent_back_whole(paused_client: TestClient) -> None:
+    estimate = paused_client.post(URL, json=BODY).json()["estimate"]
+    estimate["components"][0]["estimated_hours"] = 90.0
+    response = paused_client.post(f"{URL}/sup-1/resume", json={"decision": "adjust", "estimate_overrides": estimate})
+    assert response.status_code == 200, response.text
+    assert response.json()["estimate"]["total_hours"] == 90.0
+
+
+def test_a_run_between_steps_is_running_and_continues_with_the_same_project_only(enabled: None) -> None:
+    provider = ScriptedProvider()
+    graph = app.state.supervisor_graph = make_graph(make_deps(provider))
+    # What a restart leaves behind: a checkpoint with a next step and nobody to run it.
+    asyncio.run(graph.ainvoke(dict(BODY), config("s14:sup-1"), interrupt_before=["budget_searcher"]))
+    client = TestClient(app)
+
+    state = client.get(f"{URL}/sup-1/state").json()
+    assert (state["state"], state["status"], state["pending_review"]) == ("running", "running", None)
+    assert client.post(URL, json={**BODY, "transcript": "Otro proyecto totalmente distinto. " * 5}).status_code == 409
+    run = client.post(URL, json=BODY).json()
+
+    assert (run["state"], run["status"]) == ("completed", "validated")
+    assert provider.count("RequirementsExtraction") == 1  # the finished step is not paid again
+
+
+@pytest.mark.parametrize("estimation_id", ["a/b", "a\\b", "a\n", ""])
+def test_an_id_that_does_not_fit_in_a_url_is_422(client: TestClient, estimation_id: str) -> None:
+    assert client.post(URL, json={**BODY, "estimation_id": estimation_id}).status_code == 422

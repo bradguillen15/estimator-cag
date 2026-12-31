@@ -76,6 +76,9 @@ class CorpusIndexService:
             except DuplicateDocumentError:
                 skipped += 1
                 log.info("corpus_expansion_skip_duplicate", source_path=source_path)
+            except Exception as exc:
+                exc.add_note(document.budget_id)  # run_job names the document that stopped the batch
+                raise
             if on_progress is not None:
                 on_progress(indexed + skipped)
         log.info("corpus_expansion_done", documents_indexed=indexed, documents_skipped=skipped, chunks_created=chunks)
@@ -100,8 +103,11 @@ class CorpusIndexService:
             await self._job_write(lambda repo: repo.mark_completed(job_id, documents_count=result.documents_indexed + result.documents_skipped))
         except Exception as exc:  # noqa: BLE001 — record the failure, keep the details in the log.
             log.error("corpus_expansion_failed", job_id=str(job_id), error_type=type(exc).__name__, error=str(exc)[:400])
+            # The text of the exception carries SQL and vectors: it stays in the log.
+            where = "".join(f" in budget {note}" for note in getattr(exc, "__notes__", [])[-1:])
+            message = f"{type(exc).__name__}{where}"
             try:
-                await self._job_write(lambda repo: repo.mark_failed(job_id, error_message=f"{type(exc).__name__}: {exc}"))
+                await self._job_write(lambda repo: repo.mark_failed(job_id, error_message=message))
             except Exception as write_exc:  # noqa: BLE001
                 log.error("corpus_expansion_mark_failed_failed", job_id=str(job_id), error=str(write_exc)[:200])
 

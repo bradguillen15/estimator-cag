@@ -131,7 +131,7 @@ class EstimationService:
         description, attachments_chars = build_description(request.description, attachments)
         safe_description = self._guardrails.check(description)
         history_description = display_description = safe_description
-        names = tuple(display_name(attachment.filename) for attachment in attachments)
+        names = tuple(redact_pii(display_name(attachment.filename))[0] for attachment in attachments)
         if attachments:
             # The transcript was already checked as part of the whole; only redact it again.
             display_description = redact_pii(request.description)[0]
@@ -295,8 +295,8 @@ class EstimationService:
                 final_verdict=final_verdict,
             ),
         )
-        self._history_compressor.compress(session.history, evicted, request.language.value, usage)
         with session.lock:
+            self._history_compressor.compress(session.history, evicted, request.language.value, usage)
             session.metadata = self._metadata_extractor.update(
                 session.metadata, request.description, text, request.language.value, usage
             )

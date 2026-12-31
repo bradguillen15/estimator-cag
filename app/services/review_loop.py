@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import structlog
 
+from app.exceptions import LLMProviderError
 from app.schemas.review import ReviewIteration
 from app.schemas.critic import CriticFeedback, CriticVerdict
 
@@ -47,7 +48,13 @@ class ReviewLoop:
         trail: list[ReviewIteration] = []
         feedback: CriticFeedback | None = None
         for attempt in range(1, self._max_iterations + 1):
-            estimate = actor(feedback)
+            try:
+                estimate = actor(feedback)
+            except LLMProviderError:
+                if not trail:
+                    raise
+                logger.warning("review_retry_failed", attempt=attempt)
+                break  # the draft already generated is still the best answer available
             review = critic(estimate)
             trail.append(ReviewIteration(attempt=attempt, verdict=review.verdict, issues=review.issues))
             logger.info("review_iteration", attempt=attempt, verdict=review.verdict, issues=len(review.issues))

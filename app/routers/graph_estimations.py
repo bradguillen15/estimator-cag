@@ -16,7 +16,7 @@ from langgraph.types import Command
 from pydantic import ValidationError
 
 from app.config import settings
-from app.dependencies import get_proposal_builder, get_safe_graph_request, require_graph_endpoint
+from app.dependencies import get_proposal_builder, get_safe_graph_request, guard_modules, require_graph_endpoint
 from app.routers.run_guard import exclusive_run
 from app.schemas.graph_estimation import (
     FinalDecision,
@@ -86,9 +86,14 @@ async def start_graph(request: Request, body: SafeRequest) -> GraphRunState:
     estimation_id = body.estimation_id or str(uuid4())
     config = _config(estimation_id)
     with exclusive_run(config["configurable"]["thread_id"]):
-        if (await graph.aget_state(config)).values:
-            raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
-        await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
+        snapshot = await graph.aget_state(config)
+        if snapshot.values:
+            # A run cut short (API restart): nothing waits for a human, so the same project continues where it stopped.
+            if not snapshot.next or _pending_gate(estimation_id, snapshot) or snapshot.values.get("transcript") != body.transcript:
+                raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
+            await graph.ainvoke(None, config)
+        else:
+            await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
         return _run_state(estimation_id, await graph.aget_state(config))
 
 
@@ -106,6 +111,9 @@ async def resume_graph(request: Request, estimation_id: str, body: GraphResumeRe
             decision = model.model_validate(body.decision).model_dump(exclude_unset=True)
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors(include_input=False, include_url=False, include_context=False)) from exc
+        for edited in (decision, decision.get("estimate_overrides") or {}):
+            if edited.get("modules"):
+                edited["modules"] = guard_modules(edited["modules"])
         await graph.ainvoke(Command(resume=decision), config)
         return _run_state(estimation_id, await graph.aget_state(config))
 

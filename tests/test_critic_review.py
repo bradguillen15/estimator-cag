@@ -175,6 +175,26 @@ def test_review_loop_with_a_budget_of_one_never_iterates() -> None:
     assert len(script.actor_feedback) == 1
 
 
+def test_review_loop_keeps_the_draft_when_a_retry_fails() -> None:
+    script = _Script(_feedback("needs_iteration", _issue()))
+
+    def actor(feedback: CriticFeedback | None) -> str:
+        if feedback is not None:
+            raise LLMProviderError("down")
+        return script.actor(feedback)
+
+    result = ReviewLoop(3).run(actor, script.critic)
+    assert (result.estimate, result.final_verdict, len(result.iterations)) == ("draft 1", "needs_iteration", 1)
+
+
+def test_review_loop_raises_when_the_first_draft_fails() -> None:
+    def actor(_feedback: CriticFeedback | None) -> str:
+        raise LLMProviderError("down")
+
+    with pytest.raises(LLMProviderError):
+        ReviewLoop(3).run(actor, _Script().critic)
+
+
 def test_review_loop_rejects_a_budget_below_one() -> None:
     with pytest.raises(ValueError):
         ReviewLoop(0)

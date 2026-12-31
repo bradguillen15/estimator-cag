@@ -3,11 +3,12 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache, partial
-from typing import Annotated
+from typing import Annotated, Any
 
 import structlog
 from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
 from openai import OpenAI
+from pydantic import BeforeValidator, StringConstraints
 from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm import sessionmaker
 
@@ -173,7 +174,7 @@ def get_advanced_retriever() -> AdvancedRetriever | None:
 
 @lru_cache
 def get_rag_retriever() -> SemanticRetriever | None:
-    """Retriever for the RAG estimate: vector + rerank (config C); the rerank cut is ``RAG_RETRIEVAL_K``."""
+    """Retriever for the RAG estimate: vector + rerank (config C)."""
     embedder = get_openai_embedder()
     if embedder is None:
         return None
@@ -184,7 +185,7 @@ def get_rag_retriever() -> SemanticRetriever | None:
         default_mode="vector",
         default_rerank=True,
         recall_k=max(settings.rerank_recall_k, settings.rag_retrieval_k),
-        rerank_top_n=settings.rag_retrieval_k,
+        rerank_top_n=20,  # the largest k a caller may ask for (RagEstimateRequest.k, AGENT_SEARCH_K); each caller cuts to its own k
         rrf_k=settings.rrf_k,
     )
 
@@ -256,6 +257,7 @@ def get_graph_deps() -> GraphDeps | None:
         proposal_enabled=settings.graph_proposal_enabled,
         effort_by_complexity=settings.graph_structure_effort_by_complexity,
         min_reliability=settings.agent_recovery_min_reliability,
+        contradiction_threshold=settings.synthesis_contradiction_threshold if settings.synthesis_enabled else None,
         retry_max_attempts=settings.graph_retry_max_attempts,
         retry_initial_interval=settings.graph_retry_initial_interval,
         node_timeout_seconds=settings.graph_node_timeout_seconds,
@@ -348,6 +350,7 @@ def get_agent_wizard_service() -> AgentWizardService | None:
         recovery_agent=recovery_agent,
         baseline=baseline,
         min_reliability=settings.agent_recovery_min_reliability,
+        contradiction_threshold=settings.synthesis_contradiction_threshold if settings.synthesis_enabled else None,
     )
 
 
@@ -475,6 +478,16 @@ def get_safe_graph_request(body: GraphEstimateRequest) -> GraphEstimateRequest:
     return body.model_copy(update={"transcript": _get_input_guardrails().check(body.transcript)})
 
 
+def guard_modules(modules: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A human-edited module tree after the input guardrails: its texts reach the agents' prompts (rejection = HTTP 400)."""
+    check = _get_input_guardrails().check
+
+    def clean(node: dict[str, Any]) -> dict[str, Any]:
+        return {**node, **{key: check(node[key]) for key in ("name", "description") if node.get(key)}}
+
+    return [{**clean(m), "tasks": [clean(t) for t in m.get("tasks") or []]} for m in modules]
+
+
 def get_safe_supervisor_request(body: SupervisorEstimateRequest) -> SupervisorEstimateRequest:
     """The supervisor request after the input guardrails on the transcript (rejection = HTTP 400)."""
     return body.model_copy(update={"transcript": _get_input_guardrails().check(body.transcript)})
@@ -514,7 +527,13 @@ def get_safe_agent_hours_request(body: AgentHoursRequest) -> AgentHoursRequest:
 
 def get_safe_session_request(
     _session: Annotated[Session, Depends(get_session)],
-    transcript: Annotated[str, Form(min_length=20, max_length=20000)],
+    # Browsers send every line break of a form as CRLF: count it as the one character the user typed.
+    transcript: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=20, max_length=20000),
+        BeforeValidator(lambda value: value.replace("\r\n", "\n")),  # after the constraints, or they stop stripping
+        Form(),
+    ],
     project_type: Annotated[ProjectType, Form()],
     detail_level: Annotated[DetailLevel, Form()],
     output_format: Annotated[OutputFormat, Form()],

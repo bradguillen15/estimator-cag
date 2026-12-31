@@ -75,7 +75,11 @@ def apply_decision(state: SupervisorState, decision: dict[str, Any]) -> tuple[di
     if action == "reject":
         return estimate, "rejected"  # kept verbatim: a rejected estimate is evidence
     if action == "adjust":
-        estimate = _recompute_total({**estimate, **(decision.get("estimate_overrides") or {})})
+        overrides = decision.get("estimate_overrides") or {}
+        estimate = _recompute_total({**estimate, **overrides})
+        if "components" in overrides:  # these described the estimate before the edit
+            estimate.pop("range", None)
+            estimate["summary"] = f"adjusted by the reviewer: total={estimate['total_hours']}h across {len(estimate['components'])} components"
         return estimate, "validated"
     if action == "approve":
         return estimate, "validated"

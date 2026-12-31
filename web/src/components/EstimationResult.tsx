@@ -72,7 +72,17 @@ function CopyButton({ text }: { text: string }) {
     try {
       await navigator.clipboard.writeText(text)
     } catch {
-      return
+      // No Clipboard API outside HTTPS/localhost: copy through a hidden field.
+      const field = document.createElement('textarea')
+      field.value = text
+      const focused = document.activeElement
+      document.body.append(field)
+      field.focus() // select() alone does not focus in every browser, and only the focused field is copied
+      field.select()
+      const ok = document.execCommand('copy')
+      field.remove()
+      if (focused instanceof HTMLElement) focused.focus()
+      if (!ok) return
     }
     setCopied(true)
     clearTimeout(timer.current)

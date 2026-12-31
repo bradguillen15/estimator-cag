@@ -90,7 +90,8 @@ def test_failed_expansion_marks_the_job_failed() -> None:
     client = _client(_service(FakeChunkStore(), InMemoryJobsRepository(), fail=True))
     body = client.post("/embeddings/index/runs", json={"documents": _budgets(1)}).json()
     job = client.get(f"/embeddings/index/jobs/{body['job_id']}").json()
-    assert job["status"] == "failed" and "RuntimeError" in job["error_message"]
+    assert job["status"] == "failed"
+    assert job["error_message"] == f"RuntimeError in budget {_budgets(1)[0]['budget_id']}"  # the raw text stays in the log
 
 
 def test_unknown_job_is_404() -> None:

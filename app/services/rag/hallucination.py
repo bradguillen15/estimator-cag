@@ -59,14 +59,20 @@ def numeric_anchor(line: RagEstimateLine, hits_by_id: Mapping[int, SearchHit]) -
     """Sum of the recorded hours of the chunks the line cites (its ceiling); null when none carries hours."""
     hours = [
         h
-        for source in line.sources
-        if (hit := hits_by_id.get(source.chunk_id)) is not None and (h := chunk_hours(hit)) is not None
+        for chunk_id in {source.chunk_id for source in line.sources}  # a chunk quoted twice still counts once
+        if (hit := hits_by_id.get(chunk_id)) is not None and (h := chunk_hours(hit)) is not None
     ]
     return sum(hours) if hours else None
 
 
 def gate_line(
-    index: int, line: RagEstimateLine, anchor: float | None, verdict: LineVerdict | None, *, tolerance: float
+    index: int,
+    line: RagEstimateLine,
+    anchor: float | None,
+    verdict: LineVerdict | None,
+    *,
+    tolerance: float,
+    missing: Sequence[int] = (),
 ) -> LineGate:
     """Pure: combine the anchor and the judge verdict (``None`` when the judge did not run) for one line."""
     if not line.grounded:
@@ -80,9 +86,11 @@ def gate_line(
         numeric_fail = (line.hours - anchor) / anchor > tolerance
     judge_fail = verdict is not None and not verdict.entailed
 
-    if not (numeric_fail or judge_fail):
+    if not (numeric_fail or judge_fail or missing):
         return LineGate(line_index=index, component=line.component, status="grounded", numeric_deviation=deviation)
     reasons: list[str] = []
+    if missing:
+        reasons.append(f"cites sources that were not retrieved: {list(missing)}")
     if numeric_fail:
         reasons.append(f"claims {line.hours}h but the cited evidence records {anchor:g}h")
     if judge_fail and verdict is not None and verdict.reason:
@@ -149,7 +157,14 @@ async def gate_estimate(
     hits_by_id = {hit.chunk_id: hit for hit in hits}
     verdicts = await judge_estimate(estimate, provider=provider, model=judge_model) if use_judge else None
     gates = [
-        gate_line(i, line, numeric_anchor(line, hits_by_id), (verdicts or {}).get(i), tolerance=tolerance)
+        gate_line(
+            i,
+            line,
+            numeric_anchor(line, hits_by_id),
+            (verdicts or {}).get(i),
+            tolerance=tolerance,
+            missing=sorted({source.chunk_id for source in line.sources} - hits_by_id.keys()),
+        )
         for i, line in enumerate(estimate.line_items)
     ]
     return HallucinationReport(

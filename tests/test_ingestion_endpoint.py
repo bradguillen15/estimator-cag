@@ -75,7 +75,8 @@ def test_parser_failure_marks_job_failed(ingestion_client: TestClient, tmp_path)
     assert response.status_code == 202  # the failure is reported on the job, not the POST
     job = ingestion_client.get(f"{BASE}/jobs/{response.json()['job_id']}").json()
     assert job["status"] == "failed"
-    assert job["error_message"]
+    assert job["error_message"].endswith("BUDGET-BAD.json")  # which file, not the raw error
+    assert "not json" not in job["error_message"] and "line 1" not in job["error_message"]
 
 
 def test_extra_body_field_is_422(ingestion_client: TestClient) -> None:
