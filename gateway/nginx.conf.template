@@ -22,6 +22,11 @@ server {
         return 200 "ok\n";
     }
 
+    # Readiness opens a database connection per call and names internal services: internal network only.
+    location = /health/ready {
+        return 404;
+    }
+
     # Every API path the FastAPI app mounts: /api/v1/*, /health, /docs + /openapi.json, /embeddings*, /search*,
     # /estimate/* (tasks/hours, graph, agent, supervisor, rag...). Exact-prefix regex keeps the SPA fallback for the rest.
     location ~ ^/(api/|health$|docs|redoc|openapi\.json$|embeddings|search|estimate) {

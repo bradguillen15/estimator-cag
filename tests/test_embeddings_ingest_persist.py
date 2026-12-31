@@ -134,9 +134,9 @@ def test_invalid_budget_is_rejected_before_any_work() -> None:
     assert embeddings.calls == 0
 
 
-def test_missing_openai_key_returns_500() -> None:
+def test_missing_openai_key_returns_503() -> None:
     app.dependency_overrides[get_embedding_ingest_service] = lambda: None
 
     response = TestClient(app).post("/embeddings/ingest", json=_payload())
 
-    assert response.status_code == 500
+    assert response.status_code == 503

@@ -38,6 +38,7 @@ from app.routers import (
     agent_estimations,
     estimations,
     graph_estimations,
+    health,
     ingestion,
     rag_estimations,
     sessions,
@@ -150,6 +151,7 @@ if settings.ai_service_token:
     # Added last = outermost: an unauthenticated request is rejected before any other middleware or route runs.
     app.add_middleware(ServiceTokenMiddleware, token=settings.ai_service_token)
 configure_logfire(app)
+app.include_router(health.router)
 app.include_router(estimations.router, prefix="/api/v1")
 app.include_router(rag_estimations.router, prefix="/api/v1")
 app.include_router(agent_estimations.router, prefix="/api/v1")
@@ -225,7 +227,7 @@ async def _llm_provider_error(_: Request, exc: LLMProviderError) -> JSONResponse
 
 @app.exception_handler(RetrievalError)
 async def _retrieval_error(_: Request, exc: RetrievalError) -> JSONResponse:
-    return JSONResponse(status_code=502, content={"detail": str(exc)})
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 @app.get("/health")

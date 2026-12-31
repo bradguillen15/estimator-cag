@@ -58,7 +58,7 @@ def test_empty_modules_are_rejected_with_422() -> None:
 def test_unavailable_estimator_is_a_500() -> None:
     response = _client(None).post("/estimate/tasks/hours", json=_BODY)
 
-    assert response.status_code == 500 and response.json()["detail"] == "Embedding service is not available."
+    assert response.status_code == 503 and response.json()["detail"] == "Embedding service is not available."
 
 
 def test_estimator_failure_is_a_500_without_leaking_the_cause() -> None:

@@ -1,0 +1,24 @@
+# The only service open to the internet (docker-compose.prod.yml). Caddy gets and renews the certificate by itself, so
+# the domain's A record must point at the machine BEFORE the first start (Let's Encrypt does not serve *.amazonaws.com).
+{$APP_DOMAIN} {
+	# Liveness stays open for uptime monitors and the smoke test; everything else asks for the password.
+	@private not path /health
+	basic_auth @private {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+
+	# No read timeout here: nginx already cuts at 300 s, and the outer proxy must be the more patient one.
+	reverse_proxy gateway:80
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

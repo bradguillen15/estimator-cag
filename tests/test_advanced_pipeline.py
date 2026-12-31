@@ -278,7 +278,7 @@ def test_endpoint_invalid_request_is_422(payload: dict) -> None:
 
 
 def test_endpoint_without_retriever_is_500() -> None:
-    assert _client(None).post("/search/advanced", json={"query": "x"}).status_code == 500
+    assert _client(None).post("/search/advanced", json={"query": "x"}).status_code == 503
 
 
 def test_endpoint_rerank_without_reranker_is_500() -> None:

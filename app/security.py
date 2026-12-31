@@ -9,13 +9,13 @@ import hmac
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 SERVICE_TOKEN_HEADER = b"x-service-token"
-_OPEN_PATH = "/health"
+_OPEN_PATHS = {"/health", "/health/ready"}  # probes cannot carry a secret
 _OPEN_METHODS = {"GET", "HEAD"}
 _BODY = b'{"detail":"Invalid service token"}'
 
 
 class ServiceTokenMiddleware:
-    """Reject with 401 every HTTP request lacking the configured token, except ``GET``/``HEAD /health``."""
+    """Reject with 401 every HTTP request lacking the configured token, except ``GET``/``HEAD`` on the two health probes."""
 
     def __init__(self, app: ASGIApp, token: str) -> None:
         self.app = app
@@ -39,7 +39,7 @@ class ServiceTokenMiddleware:
 
     @staticmethod
     def _is_open(scope: Scope) -> bool:
-        return scope["path"] == _OPEN_PATH and scope["method"] in _OPEN_METHODS
+        return scope["path"] in _OPEN_PATHS and scope["method"] in _OPEN_METHODS
 
     def _has_valid_token(self, scope: Scope) -> bool:
         for name, value in scope["headers"]:

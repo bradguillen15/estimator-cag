@@ -1,18 +1,18 @@
 name: CI
 
 on:
+  # No branch filter: stacked PRs (base = another session branch) are checked too.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
 permissions:
   contents: read
 
-# A new push to the same PR cancels the run that is already in progress.
+# A new push to the same PR cancels the run in progress. Never on main: it could cut a deploy in half.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   api:
@@ -127,3 +127,86 @@ jobs:
           parallel-finished: true
           carryforward: api,web
           fail-on-error: false
+
+  # The tests prove that the code works; this proves that it ships. A pull request only builds. A push to main also
+  # publishes to GHCR, tagged with the commit SHA: that tag is what a deploy and a rollback name.
+  images:
+    name: image-${{ matrix.name }}
+    needs: [api, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ai-service
+            dockerfile: Dockerfile
+          - name: gateway
+            dockerfile: gateway/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+
+      # The run's own token: limited to this repository and gone when the run ends.
+      - uses: docker/login-action@v4
+        if: ${{ env.PUBLISH == 'true' }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # GHCR only accepts lower case names.
+      - id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "name=ghcr.io/${OWNER,,}/estimator-cag-${{ matrix.name }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
+            ${{ steps.image.outputs.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # Off until the repository variable CD_ENABLED is "true" (docs/deploy-ec2.md). The app's secrets never pass through
+  # here: they live in /opt/estimator/.env on the server.
+  deploy:
+    name: deploy
+    needs: images
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    # One deploy at a time, and never cut halfway.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          # Output of `ssh-keyscan <host>`, checked once by hand: the runner must not trust whatever server answers.
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy; printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts)
+          ssh -i ~/.ssh/deploy "$TARGET" bash -s -- "$GITHUB_SHA" < scripts/deploy/remote_deploy.sh
+
+      - name: Smoke test (no billed calls)
+        env:
+          APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+          SMOKE_USER: ${{ secrets.SMOKE_USER }}
+          SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+        run: python3 scripts/deploy/smoke_test.py --base-url "https://$APP_DOMAIN"

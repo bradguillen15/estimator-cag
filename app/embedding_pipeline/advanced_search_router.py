@@ -34,7 +34,7 @@ async def search_advanced(
     """Route -> transform -> per-collection recall -> fuse -> rerank -> temporal decay; every stage switchable."""
     if retriever is None:
         log.error("advanced_search_failed", reason="retriever_unavailable")
-        raise HTTPException(status_code=500, detail="Embedding service is not available.")
+        raise HTTPException(status_code=503, detail="Embedding service is not available.")
 
     stages = retriever.defaults.with_overrides(
         top_k=request.k,

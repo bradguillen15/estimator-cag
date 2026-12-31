@@ -13,7 +13,7 @@ host :3000 -> gateway (nginx: UI + reverse proxy, adds X-Service-Token)
 The gateway serves the built React UI and proxies the API paths (`/api/*`, `/health`, `/docs`, `/openapi.json`,
 `/embeddings*`, `/search*`, `/estimate/*`) to `ai-service:8000`, adding the `X-Service-Token` header server-side (any
 token sent by the browser is overwritten). The AI service rejects every request without that token with `401`, except
-`GET /health`.
+the two health probes; `GET /health/ready`, which checks Postgres and Redis, is only reachable inside the network.
 
 ## Start
 
@@ -91,6 +91,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d redis estim
 Do not use the override for checks 1 to 3: it opens host ports.
 
 ## Troubleshooting
+
+Full diagnosis, step by step: [`runbooks/ai-service-down.md`](runbooks/ai-service-down.md).
 
 - `required variable AI_SERVICE_TOKEN is missing a value`: set it in `.env` or inline (`AI_SERVICE_TOKEN=... docker compose up`).
 - `port is already allocated` on 3000: another process owns it; stop it or change the host side of the gateway mapping.

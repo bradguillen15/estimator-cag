@@ -109,10 +109,10 @@ def test_stats_report_every_collection_and_total() -> None:
 
 
 @pytest.mark.parametrize("method,path", [("post", "/embeddings/index/runs"), ("get", "/embeddings/index/stats")])
-def test_endpoints_return_500_without_an_embedder(method: str, path: str) -> None:
+def test_endpoints_return_503_without_an_embedder(method: str, path: str) -> None:
     client = _client(None)
     kwargs = {"json": {"documents": _budgets(1)}} if method == "post" else {}
-    assert getattr(client, method)(path, **kwargs).status_code == 500
+    assert getattr(client, method)(path, **kwargs).status_code == 503
 
 
 def test_empty_batch_is_a_422() -> None:

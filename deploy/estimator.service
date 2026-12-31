@@ -1,0 +1,22 @@
+# The stack as a systemd service, so it comes back after a reboot. Installed by deploy/bootstrap.sh.
+#   sudo systemctl start|stop|restart estimator   ·   journalctl -u estimator -f
+[Unit]
+Description=estimator-cag (Caddy, gateway, AI service and data stores)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/estimator
+# Compose names the volumes after the project (by default, the folder). Pinned, so running it from another folder never
+# starts on new, EMPTY volumes: the corpus would seem lost and its embeddings would have to be paid again.
+Environment=COMPOSE_PROJECT_NAME=estimator
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml down
+# The first start pulls the images; the default 90 s would mark it as failed halfway.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,68 @@
+# Production override (session 15 live): one VM, Caddy in front. Always use the two files, in this order:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d     (systemd does it: deploy/estimator.service)
+#
+#   internet :443 -> caddy (TLS, password) -> gateway (nginx: UI, adds X-Service-Token) -> ai-service -> postgres, redis
+#
+# Differences with the local stack: Caddy is the only service with `ports:`, and the images are pulled, never built here.
+# `!reset` matters: compose MERGES lists, so without it the gateway would still publish :3000 next to Caddy.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80" # redirects to HTTPS, and Let's Encrypt validates the domain through it
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN (the domain Caddy asks the certificate for)}
+      # The app has no login and every estimate is billed, so the public site asks for a password.
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH (docker run --rm -it caddy:2.11-alpine caddy hash-password)}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates must survive a redeploy: Let's Encrypt limits how many it issues per domain and week.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+    logging: *logging
+
+  gateway:
+    image: ghcr.io/${IMAGE_OWNER:?set IMAGE_OWNER (GitHub owner, lower case)}/estimator-cag-gateway:${IMAGE_TAG:?set IMAGE_TAG (commit SHA)}
+    build: !reset null
+    ports: !reset []
+    logging: *logging
+
+  ai-service:
+    image: ghcr.io/${IMAGE_OWNER:?set IMAGE_OWNER (GitHub owner, lower case)}/estimator-cag-ai-service:${IMAGE_TAG:?set IMAGE_TAG (commit SHA)}
+    build: !reset null
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: INFO
+    logging: *logging
+
+  estimator-postgres:
+    restart: unless-stopped
+    # The base file is tuned for a laptop; these values share a 4 GB machine with the other services.
+    shm_size: 256mb
+    command: >
+      postgres
+      -c shared_buffers=256MB
+      -c effective_cache_size=768MB
+      -c work_mem=16MB
+      -c maintenance_work_mem=192MB
+      -c max_parallel_maintenance_workers=1
+    logging: *logging
+
+  redis:
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

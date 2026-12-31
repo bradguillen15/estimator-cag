@@ -66,6 +66,8 @@ def test_health_stays_open_for_get_and_head_only() -> None:
     assert client.get("/health").status_code == 200
     assert client.head("/health").status_code in (200, 405)
     assert client.post("/health").status_code == 401
+    assert client.get("/health/ready").status_code == 404  # open too (this small app has no such route), not a 401
+    assert client.get("/health/other").status_code == 401
 
 
 def test_sse_stream_passes_through_with_token() -> None:

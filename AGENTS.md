@@ -75,7 +75,7 @@ verbatim `evidence`); a component without support is `grounded=false`, hours nul
 by the line validator. `total_hours` is recomputed from the grounded lines. `services/rag/citations.py::verify_citations` (pure) then classifies each
 line as grounded / dangling (cites a chunk id that was not retrieved) / insufficient; the service logs it
 (`rag_citations_verified`, warning when something dangles, with `request_id`) and the response carries `citation_report`
-(demo: `scripts/s11/demo_dangling_citation.py`, offline). Retrieval failure → `RetrievalError` (502), LLM failure → 502.
+(demo: `scripts/s11/demo_dangling_citation.py`, offline). Retrieval failure → `RetrievalError` (503), LLM failure → 502.
 
 Estimation agent (session 12 pre-work, `services/agent/` + `services/llm/responses.py`; the one-shot `EstimationAgent` has no HTTP endpoint on purpose,
 the wizard phases below do, gated): `EstimationAgent.run(transcript)` is a manual reason → act → observe loop over the OpenAI Responses API
@@ -143,6 +143,13 @@ stress runner needs no log parsing.
 Containerised deployment (session 15, `docker-compose.yml`, `docs/deployment-local.md`): `gateway` (nginx, the only published port, `:3000`) serves `web/dist`,
 proxies the API paths to `ai-service` (the root `Dockerfile`: `alembic upgrade head` then uvicorn, `HEALTHCHECK` on `/health`, no `ports:`) and injects
 `X-Service-Token`; Postgres and Redis keep their names/volumes and publish nothing (`docker-compose.dev.yml` adds 5433/6379 for `pnpm dev`, which `scripts/dev.mjs` passes).
+
+Production (session 15 live, prepared, not deployed; `docs/deploy-ec2.md`): `docker-compose.prod.yml` puts Caddy (`deploy/Caddyfile`: TLS and a password, because the app
+has no login) in front of the gateway as the only service with ports, and pulls GHCR images by commit SHA. `GET /health/ready` (`routers/health.py`, checks injected by
+`get_readiness_checks`) answers 503 when Postgres is down and only reports Redis; liveness (`/health`) touches nothing, and the gateway answers 404 to readiness.
+CI builds both images on every PR, publishes them from `main`, and deploys only with `CD_ENABLED=true` (`scripts/deploy/remote_deploy.sh`, also the rollback).
+UI and API ship in different images: a route used by `client.ts` must be in `docs/contract/web-consumed-routes.json` (`tests/test_contract.py`).
+Linux installs the CPU build of torch (`[tool.uv.sources]`).
 
 Everything in this document exists to keep that flow easy to extend (more providers, more endpoints,
 more context sources) **without rewriting it**.
@@ -222,6 +229,7 @@ app/
 
 app/embedding_pipeline/  # Sessions 7-8 (course reference layout): schemas · chunker (1 component = 1 chunk, tiktoken) · embedder (openai SDK, batches of 100) · store.py (ChunkStore Protocol) · ingest_service (one transaction) · retriever (cosine k-NN, `recall_one` per collection) · router (POST /embeddings/ingest) · search_router (POST /search) · session 10 live: fusion (RRF + round-robin) · temporal · query_transform · collections + collection_router · advanced_pipeline + advanced_search_router (POST /search/advanced) · task_hours + task_hours_router (POST /estimate/tasks/hours); session 11 live: synthesis (hours_range) · index_service + index_router (POST /embeddings/index/runs, GET /jobs/{id}, GET /stats); session 12 live: agent_retrieval (HistoricalTaskSearcher for the agent); see §7 #12
 app/persistence/         # Postgres (SQLAlchemy models incl. pgvector documents/chunks, sync + async engine builders, repositories, checkpointer.py: the graph's AsyncPostgresSaver); the only code importing sqlalchemy/psycopg/asyncpg/pgvector
+deploy/                  # Session 15 live: production server files (Caddyfile, bootstrap.sh, estimator.service, prod.env.example); used with docker-compose.prod.yml
 gateway/                 # Session 15: Dockerfile (pnpm build -> nginx) + nginx.conf.template (UI, API proxy, token injection, SSE-safe). Only service with a host port in docker-compose.yml (docker-compose.dev.yml publishes Redis/Postgres for `pnpm dev`)
 alembic/                 # DB migrations (`uv run alembic upgrade head`)
 data/                    # catalog/catalog.yaml + seed/ source files for ingestion; budgets_sample.json (embedding corpus)
@@ -230,6 +238,8 @@ scripts/s11/             # session 11 live: build_contradictions.py loads data/t
 scripts/s10/             # session 10 live: build_multi_index_corpus.py seeds the transcripts / technical_docs collections, build_task_corpus.py generates (offline) and ingests the task corpus (billed embeddings, never in CI)
 scripts/s11/             # session 11: demo_dangling_citation.py (offline citation check demo)
 scripts/s13/             # session 13: run_graph.py runs the estimation graph on a transcript (`--memory` for an in-memory saver, `--auto-approve` plays both gates; BILLED, never in tests)
+scripts/deploy/          # session 15 live: dump/restore of the corpus, remote_deploy.sh (runs on the server), smoke_test.py (free; `--estimate` is BILLED)
+scripts/s15/             # session 15 live: container failure-mode fixtures, pinned by tests/test_container_failure_modes.py
 scripts/s14/             # session 14 pre-work: run_supervisor.py runs the supervisor graph on a transcript (`--memory`, `--decision approve|adjust|reject` plays the human at the gate; BILLED, never in tests)
 scripts/s12/             # session 12: run_agent.py runs the agent on a transcript from data/transcripts/ and prints the trace (BILLED, never in tests)
 scripts/ingestion/       # demo_cleaning.py, demo_pii.py, preflight.py (CLI tools, may import app.*)
@@ -257,7 +267,7 @@ main → routers → services → context / config
 - A **router** may import services and schemas. It must never build a prompt or call an SDK.
 - A **service** must never import `fastapi`, never raise `HTTPException`, never see a `Request`.
 - **web/** reaches the backend only through `web/src/api/client.ts`. Components never call `fetch`.
-  `types.ts` mirrors `app/schemas/`: change both in the same commit.
+  `types.ts` mirrors `app/schemas/`: change both in the same commit. A new route also goes in the contract JSON (§1).
 - **config.py** imports nothing from the app.
 
 If you catch yourself importing "upward", the abstraction is in the wrong layer — move it, don't
@@ -276,7 +286,7 @@ patch around it.
 | Input guardrails | `services/guardrails/input.py` | Run in the `get_safe_request` dependency (see §5.1), never inside a streaming handler |
 | DB access | `app/persistence/` | `sqlalchemy` / `psycopg` / `asyncpg` / `pgvector` imported only there; services see the `JobsRepository` / `MappingStore` / `ChunkStore` Protocols. The vector store is async (asyncpg, URL derived from `DATABASE_URL`); Alembic and the session 6 repositories stay sync |
 | Tracing (Logfire) | `observability.py` + `logfire.span` in `services/graph/agents/` | Booted once from `main.py`; failures are swallowed. `LOGFIRE_TOKEN` is read by the SDK itself, never by app code |
-| Service token (gateway -> AI service) | `security.py` + `gateway/nginx.conf.template` | `AI_SERVICE_TOKEN` set = every request except `GET /health` needs a matching `X-Service-Token` (401, `hmac.compare_digest`); nginx injects it and overwrites any client value. Unset = no check (`pnpm dev`, tests). Never log it |
+| Service token (gateway -> AI service) | `security.py` + `gateway/nginx.conf.template` | `AI_SERVICE_TOKEN` set = every request except `GET /health` and `GET /health/ready` needs a matching `X-Service-Token` (401, `hmac.compare_digest`); nginx injects it and overwrites any client value. Unset = no check (`pnpm dev`, tests). Never log it |
 | Env vars & secrets | `config.py` | `os.getenv` anywhere else is a bug |
 
 ---
@@ -506,7 +516,8 @@ prompt, kept only for comparison/rollback. Do not mix languages within a single 
 - Current mapping: invalid input is rejected by the Pydantic schema → **422** (FastAPI default);
   `InputRejectedError` (prompt injection, moderation) and `AttachmentError` → **400**;
   `SessionNotFoundError` → **404**;
-  `PromptTemplateError` → **500**; upstream LLM failure (`LLMProviderError`) → **502**. On
+  `PromptTemplateError` → **500**; upstream LLM failure (`LLMProviderError`) → **502**;
+  a dependency that is not available (`RetrievalError`, no embeddings key) → **503**. On
   `/estimate/stream` the response has already started, so failures arrive as an SSE `error` event.
 - Prefer a single `@app.exception_handler` per domain exception in `main.py` over repeating
   `try/except` in every handler.
@@ -554,7 +565,7 @@ pnpm test:coverage       # pytest --cov=app + vitest --coverage (HTML report: we
 - UI: Vitest + React Testing Library + jsdom. Mock `web/src/api/client.ts` at the module boundary;
   query by role/label, not by class names.
 
-CI (`.github/workflows/ci.yml`) runs both suites on every PR to `main`. `main` is protected: changes land
+CI (`.github/workflows/ci.yml`) runs both suites on every PR, stacked ones included. `main` is protected: changes land
 only through a PR whose `api-tests` and `web-tests` checks pass (admins included). Those job names are
 required status checks — renaming them blocks every merge until branch protection is updated.
 CI also uploads both lcov reports to [Coveralls](https://coveralls.io/github/bradguillen15/estimator-cag)

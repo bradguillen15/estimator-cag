@@ -93,12 +93,12 @@ def test_embedder_failure_is_500() -> None:
     assert response.status_code == 500
 
 
-def test_missing_openai_key_is_500() -> None:
+def test_missing_openai_key_is_503() -> None:
     app.dependency_overrides[get_semantic_retriever] = lambda: None
 
     response = TestClient(app).post("/search", json={"query": "x"})
 
-    assert response.status_code == 500
+    assert response.status_code == 503
 
 
 def _hybrid_client(reranker: object | None = None) -> TestClient:

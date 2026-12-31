@@ -38,3 +38,7 @@ docs/architecture/**/*.delivery.json
 evals/stress/fixtures/*.pdf
 evals/stress/results.csv
 evals/stress/smoke.csv
+
+# Database dumps (scripts/deploy/dump_corpus.sh): copied to the server with scp, never through git
+backups/
+*.dump
