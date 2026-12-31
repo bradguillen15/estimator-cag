@@ -197,9 +197,9 @@ def test_domain_errors_map_to_502_and_missing_service_to_500(client: TestClient)
     assert client.post("/api/v1/estimate/agent/structure", json=_STRUCTURE_BODY).status_code == 502
     _override(_service(ScriptedProvider([]), FakeBaseline(fail=True)))
     failed = client.post("/api/v1/estimate/agent/hours", json=_HOURS_BODY)
-    assert failed.status_code == 502 and "db down" not in failed.text
+    assert failed.status_code == 503 and "db down" not in failed.text
     _override(None)
-    assert client.post("/api/v1/estimate/agent/structure", json=_STRUCTURE_BODY).status_code == 500
+    assert client.post("/api/v1/estimate/agent/structure", json=_STRUCTURE_BODY).status_code == 503
 
 
 def test_dependency_is_none_without_an_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:

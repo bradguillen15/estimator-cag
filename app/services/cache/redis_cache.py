@@ -41,3 +41,9 @@ class RedisResponseCache:
             logger.info("cache_stored", key_prefix=key[:32], ttl=self._ttl)
         except Exception as exc:
             logger.warning("cache_set_failed", error_type=type(exc).__name__)
+
+
+def ping_redis(url: str, timeout: int = 2) -> None:
+    """``PING`` on a connection of its own; raises when Redis is unreachable."""
+    with redis.Redis.from_url(url, socket_connect_timeout=timeout, socket_timeout=timeout) as client:
+        client.ping()

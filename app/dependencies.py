@@ -1,6 +1,6 @@
 """FastAPI dependency providers (``Depends``); override them in tests via ``dependency_overrides``."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache, partial
 from typing import Annotated
@@ -27,6 +27,7 @@ from app.persistence.database import (
     build_async_session_factory,
     build_engine,
     build_session_factory,
+    ping_database,
 )
 from app.persistence.repositories.chunks import PostgresChunkStore
 from app.persistence.repositories.jobs import sql_jobs_scope
@@ -39,6 +40,7 @@ from app.schemas.supervisor_estimation import SupervisorEstimateRequest
 from app.schemas.estimations import Audience, DetailLevel, EstimationRequest, OutputFormat, ProjectType
 from app.services.attachments import MAX_ATTACHMENT_BYTES, Attachment, check_attachment_count
 from app.services.cache.factory import get_response_cache
+from app.services.cache.redis_cache import ping_redis
 from app.services.cache.semantic import NoOpSemanticCache, SemanticCache, build_semantic_cache
 from app.services.review_loop import ReviewLoop
 from app.services.critic import Critic
@@ -73,6 +75,14 @@ from app.services.summarizer import ConversationSummarizer
 logger = structlog.get_logger()
 
 
+def get_readiness_checks() -> dict[str, tuple[Callable[[], None], bool]]:
+    """``name -> (check, required)`` for ``GET /health/ready``. Redis only backs the caches, which degrade to a miss."""
+    checks: dict[str, tuple[Callable[[], None], bool]] = {"postgres": (partial(ping_database, settings.database_url), True)}
+    if settings.cache_enabled or settings.semantic_cache_enabled:
+        checks["redis"] = (partial(ping_redis, settings.redis_url), False)
+    return checks
+
+
 @lru_cache
 def get_chunker() -> JSONStructuralChunker:
     """Stateless structural chunker for the embedding pipeline (Session 7)."""
@@ -82,7 +92,7 @@ def get_chunker() -> JSONStructuralChunker:
 @lru_cache
 def get_openai_embedder() -> OpenAIEmbedder | None:
     """OpenAI embedder for the embedding pipeline. ``None`` when no API key is
-    configured; the router maps that to a 500. (Named apart from ``get_embedder``,
+    configured; the router maps that to a 503. (Named apart from ``get_embedder``,
     the LiteLLM embedder of the semantic cache.)"""
     if not settings.openai_api_key:
         logger.warning("embedder_disabled", reason="no_openai_key")
@@ -100,7 +110,7 @@ def get_chunk_store() -> PostgresChunkStore:
 @lru_cache
 def get_embedding_ingest_service() -> EmbeddingIngestService | None:
     """Chunk -> embed -> persist. ``None`` without an OpenAI key (like ``get_openai_embedder``); the router maps
-    that to a 500."""
+    that to a 503."""
     embedder = get_openai_embedder()
     if embedder is None:
         return None
@@ -108,7 +118,7 @@ def get_embedding_ingest_service() -> EmbeddingIngestService | None:
 
 
 def get_corpus_index_service() -> CorpusIndexService | None:
-    """Corpus expansion (session 11 live). ``None`` without an OpenAI key (the router maps it to a 500)."""
+    """Corpus expansion (session 11 live). ``None`` without an OpenAI key (the router maps it to a 503)."""
     ingest = get_embedding_ingest_service()
     if ingest is None:
         return None
@@ -140,7 +150,7 @@ def get_semantic_retriever() -> SemanticRetriever | None:
 
 @lru_cache
 def get_advanced_retriever() -> AdvancedRetriever | None:
-    """Advanced multi-index pipeline (session 10 live); ``None`` without an OpenAI key (the router maps it to a 500).
+    """Advanced multi-index pipeline (session 10 live); ``None`` without an OpenAI key (the router maps it to a 503).
 
     Without a usable LLM chain the router and the query transform are simply skipped (rules / direct query).
     """
@@ -181,7 +191,7 @@ def get_rag_retriever() -> SemanticRetriever | None:
 
 @lru_cache
 def get_rag_estimation_service() -> RagEstimationService | None:
-    """RAG estimate use case; ``None`` without an OpenAI key (the router maps it to a 500)."""
+    """RAG estimate use case; ``None`` without an OpenAI key (the router maps it to a 503)."""
     retriever = get_rag_retriever()
     if retriever is None:
         return None
@@ -342,7 +352,7 @@ def get_agent_wizard_service() -> AgentWizardService | None:
 
 
 def get_task_hours_estimator() -> TaskHoursEstimator | None:
-    """Task-level hours estimator; ``None`` without an OpenAI key (the router maps it to a 500)."""
+    """Task-level hours estimator; ``None`` without an OpenAI key (the router maps it to a 503)."""
     embedder = get_openai_embedder()
     if embedder is None:
         return None

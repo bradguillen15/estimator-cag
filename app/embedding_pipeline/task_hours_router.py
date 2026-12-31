@@ -26,7 +26,7 @@ async def hours(
     """Estimate hours for every submitted task from the historical task corpus."""
     if estimator is None:
         log.error("task_hours_failed", reason="estimator_unavailable")
-        raise HTTPException(status_code=500, detail="Embedding service is not available.")
+        raise HTTPException(status_code=503, detail="Embedding service is not available.")
     try:
         return await estimator.estimate_all(request.modules)
     except Exception as exc:  # noqa: BLE001 — embeddings-API or database failures become a 500.

@@ -15,7 +15,7 @@ router = APIRouter(tags=["rag-estimation"])
 SafeRagRequest = Annotated[RagEstimateRequest, Depends(get_safe_rag_request)]
 
 
-# Domain errors (LLMProviderError -> 502, RetrievalError -> 502, ...) are mapped by the handlers in main.py.
+# Domain errors (LLMProviderError -> 502, RetrievalError -> 503, ...) are mapped by the handlers in main.py.
 @router.post("/estimate/rag", response_model=RagEstimateResponse)
 async def create_rag_estimate(
     body: SafeRagRequest,
@@ -25,5 +25,5 @@ async def create_rag_estimate(
     if service is None:
         # No OPENAI_API_KEY: the embedder cannot be built.
         logger.error("rag_estimate_failed", reason="retriever_unavailable")
-        raise HTTPException(status_code=500, detail="Embedding service is not available.")
+        raise HTTPException(status_code=503, detail="Embedding service is not available.")
     return await service.estimate(body.description, body.k)

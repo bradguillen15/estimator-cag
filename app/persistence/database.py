@@ -10,6 +10,7 @@ Two stacks coexist on purpose, both configured by the same ``DATABASE_URL``:
 
 from __future__ import annotations
 
+import psycopg
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -49,3 +50,11 @@ def libpq_database_url(database_url: str) -> str:
         if token in database_url:
             return database_url.replace(token, "", 1)
     return database_url
+
+
+def ping_database(database_url: str, timeout: int = 2) -> None:
+    """``SELECT 1`` on a connection of its own (a saturated pool must not fail the probe); raises when unreachable."""
+    with psycopg.connect(
+        libpq_database_url(database_url), connect_timeout=timeout, options=f"-c statement_timeout={timeout * 1000}"
+    ) as connection:
+        connection.execute("SELECT 1")

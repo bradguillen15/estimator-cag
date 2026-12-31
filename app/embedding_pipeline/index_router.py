@@ -27,7 +27,7 @@ def _require(service: CorpusIndexService | None) -> CorpusIndexService:
     if service is None:
         # No OPENAI_API_KEY configured. Generic message to the client, detail logged.
         log.error("corpus_index_unavailable", reason="embedder_unavailable")
-        raise HTTPException(status_code=500, detail="Embedding service is not available.")
+        raise HTTPException(status_code=503, detail="Embedding service is not available.")
     return service
 
 

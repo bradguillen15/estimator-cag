@@ -39,11 +39,11 @@ def _require(service: AgentWizardService | None) -> AgentWizardService:
     if service is None:
         # No OPENAI_API_KEY: neither the embedder nor the Responses provider can be built.
         logger.error("agent_failed", reason="service_unavailable")
-        raise HTTPException(status_code=500, detail="Agent service is not available.")
+        raise HTTPException(status_code=503, detail="Agent service is not available.")
     return service
 
 
-# Domain errors (LLMProviderError -> 502, RetrievalError -> 502, ...) are mapped by the handlers in main.py.
+# Domain errors (LLMProviderError -> 502, RetrievalError -> 503, ...) are mapped by the handlers in main.py.
 @router.post("/structure", response_model=AgentStructureResponse)
 async def propose_structure(body: SafeStructureRequest, service: Service) -> AgentStructureResponse:
     """Phase 1: the agent decomposes the brief into modules and tasks (no tools, no hours)."""
