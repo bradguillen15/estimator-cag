@@ -41,7 +41,8 @@ pnpm dev
 ```
 
 Starts the API (http://127.0.0.1:8000, docs at `/docs`) and the UI (**http://localhost:5173**).
-`Ctrl+C` stops both. It also starts Postgres through Docker, runs `alembic upgrade head`, and stops it
+`Ctrl+C` stops both. If `.env` sets `AI_SERVICE_TOKEN`, port 8000 also asks for the `X-Service-Token` header (the UI's dev proxy adds it).
+It also starts Postgres through Docker, runs `alembic upgrade head`, and stops it
 on exit if it started it. If a cache is enabled in `.env`, it starts Redis too.
 To run them separately: `pnpm dev:api` and `pnpm dev:web`.
 
@@ -259,7 +260,9 @@ against the sample corpus is in [`output_examples.txt`](output_examples.txt). In
 migrates on start and the script reads the service token from the container env):
 
 ```bash
-AI_SERVICE_TOKEN=... docker compose up -d --build
+# every `docker compose` command needs AI_SERVICE_TOKEN, exported or in .env
+export AI_SERVICE_TOKEN=...
+docker compose up -d --build
 docker compose exec ai-service python scripts/query_examples.py
 ```
 
@@ -318,7 +321,7 @@ benchmark queries or synthetic chunks make **billed** embedding calls.
 | `report_index_sizes_s08.py` | Type, size, `idx_scan` and last use of every index on `chunks` (read-only, no billed calls). |
 | `insert_synthetic_chunks_s08.py` | Inserts synthetic chunks with real embeddings (`count`, default 100; `30000` fattens the corpus). Clean up with `DELETE FROM documents WHERE document_type = 'synthetic_test';`. |
 
-SQL snippets in `scripts/s08/sql/` run in psql, which lives in the Postgres container:
+SQL snippets in `scripts/s08/sql/` run in psql, which lives in the Postgres container (`docker compose` needs `AI_SERVICE_TOKEN`, exported or in `.env`):
 
 ```bash
 docker compose exec -T estimator-postgres psql -U estimator -d estimator < scripts/s08/sql/01_create_hnsw.sql
@@ -419,12 +422,12 @@ uv run python -m evals.generation.ragas_run --compare               # BILLED; ev
 A hand-written agent loop (no framework) over the OpenAI Responses API turns a meeting transcript into an estimate. It
 decides per component how many `search_budgets` calls to make (vector + rerank over the corpus), costs them with the
 deterministic `calculate_estimate`, checks with `validate_estimate`, and returns the estimate plus a trace (reasoning
-summary, action, observation per step). Code: `app/services/agent/`; settings `AGENT_MODEL` (default `openai/gpt-5`),
+summary, action, observation per step). Code: `app/services/agent/`; settings `AGENT_MODEL` (default `openai/gpt-6.2-sol`),
 `AGENT_REASONING_EFFORT` (`medium`), `AGENT_MAX_ITERATIONS` (10, the loop guard), `AGENT_SEARCH_K` (5).
 
 ```bash
 # BILLED; needs Postgres with the corpus ingested and OPENAI_API_KEY. Cheap loop debugging first:
-uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-5-mini --effort minimal
+uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-6.1-terra --effort low
 uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt --out docs/session-12-trace-complex.txt
 ```
 
@@ -437,7 +440,7 @@ The agent also drives the two wizard steps around the human review gate, as two 
 | `POST /structure` | One reasoned turn, no tools, no hours: decomposes a brief (`description`, 20-20000 chars) into modules and tasks. Returns the tree, `confidence`, `reasoning` and the one-step `agent_trace`. |
 | `POST /hours` | HYBRID. The deterministic per-task consensus (`/estimate/tasks/hours`) runs first; only the tasks it could not ground (no match, contradicting neighbours, reliability under `AGENT_RECOVERY_MIN_RELIABILITY`) go to the agent, which reformulates searches over the historical tasks and derives hours with the same deterministic consensus (`derive_task_hours`). Returns the per-task rows, `agent_trace`, `flagged`, `recovered` and `stopped_reason`; the agent is not called when nothing is flagged. |
 
-Both are **off by default**: with `AGENT_ENDPOINT_ENABLED=false` they answer 404, because a billed gpt-5 loop must not be
+Both are **off by default**: with `AGENT_ENDPOINT_ENABLED=false` they answer 404, because a billed agent loop must not be
 exposed without auth. The input guardrails run on the brief, the optional `persona` and every task text (400 on a prompt
 injection). Other new settings: `AGENT_SEARCH_DISTANCE_THRESHOLD` (0.6) and `AGENT_RECOVERY_MIN_RELIABILITY` (0.35).
 `uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard` runs both phases from the CLI (billed).
@@ -478,8 +481,8 @@ matches) is gone.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/v1/estimate/graph` | `{transcript, estimation_id?}` -> `GraphRunState` paused at gate 1. `estimation_id` is the checkpointer `thread_id` (random when omitted). |
-| `POST /api/v1/estimate/graph/{id}/resume` | `{decision}` -> the next `GraphRunState` (paused at gate 2, or completed). 409 when nothing is pending (completed or unknown id). |
+| `POST /api/v1/estimate/graph` | `{transcript, estimation_id?}` -> `GraphRunState` paused at gate 1. `estimation_id` is the checkpointer `thread_id` (random when omitted). 409 when it already has a run. |
+| `POST /api/v1/estimate/graph/{id}/resume` | `{decision}` -> the next `GraphRunState` (paused at gate 2, or completed). 409 when nothing is pending (completed or unknown id) or another request for the id is running; 422 for an invalid decision (unknown field, negative hours, missing names), and the run stays paused. |
 | `GET /api/v1/estimate/graph/{id}/state` | The current snapshot, so a client can recover a paused run. 404 for an unknown id. |
 | `POST /api/v1/estimate/graph/{id}/proposal` | Drafts a commercial proposal from the run's estimate. Stateless: the graph is not mutated. 409 without an estimate, 404 for an unknown id or when `GRAPH_PROPOSAL_ENABLED=false`. |
 
@@ -564,8 +567,8 @@ completes unattended. Resume with `approve`, `adjust` (overrides merged, total r
 
 | Endpoint | |
 |---|---|
-| `POST /api/v1/estimate/supervisor` | `{transcript, estimation_id?}` -> `SupervisorRunState`: `completed`, or `paused` with `status: "awaiting_human_review"` (derived, never stored) and `pending_review`. |
-| `POST /api/v1/estimate/supervisor/{id}/resume` | `{decision: approve\|adjust\|reject, estimate_overrides?, note?}` -> the final state. 409 when not paused, 404 for an unknown id. |
+| `POST /api/v1/estimate/supervisor` | `{transcript, estimation_id?}` -> `SupervisorRunState`: `completed`, or `paused` with `status: "awaiting_human_review"` (derived, never stored) and `pending_review`. 409 when the id already has a run. |
+| `POST /api/v1/estimate/supervisor/{id}/resume` | `{decision: approve\|adjust\|reject, estimate_overrides?, note?}` -> the final state. 409 when not paused or another request for the id is running, 422 for invalid hours, 404 for an unknown id. |
 | `GET /api/v1/estimate/supervisor/{id}/state` | The current snapshot (routing history, audit trail, privilege violations). 404 for an unknown id. |
 
 **Off by default**: `SUPERVISOR_ENDPOINT_ENABLED=false` answers 404 on every route (billed LLM calls, no auth). Guardrails on the

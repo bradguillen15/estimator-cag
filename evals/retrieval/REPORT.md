@@ -1,6 +1,6 @@
 # Session 10 pre-work: hybrid search and reranking, measured
 
-Reproduce: `docker compose up -d --wait estimator-postgres && uv run alembic upgrade head`, ingest the corpus
+Reproduce (`AI_SERVICE_TOKEN` exported or in `.env`): `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait estimator-postgres && uv run alembic upgrade head`, ingest the corpus
 (`uv run python scripts/query_examples.py` with the API up), then `uv run python -m evals.retrieval.run --repeats 10`
 (billed: one embedding call per golden query). Raw output of the last run: [RESULTS.md](RESULTS.md).
 
@@ -82,7 +82,7 @@ includes the embedding and the router / transform LLM calls that F-H add.
 Reproduce (billed embeddings and LLM calls; needs Postgres and the reranker weights):
 
 ```bash
-docker compose up -d --wait estimator-postgres && uv run alembic upgrade head   # includes 0005
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait estimator-postgres && uv run alembic upgrade head   # includes 0005
 uv run python scripts/query_examples.py                                         # budgets (API up)
 uv run python scripts/s10/build_multi_index_corpus.py                           # transcripts + technical docs
 uv run python -m evals.retrieval.run --repeats 3                                # writes RESULTS.md
