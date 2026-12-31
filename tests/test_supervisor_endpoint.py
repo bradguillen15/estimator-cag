@@ -12,6 +12,7 @@ from app import dependencies, main
 from app.config import Settings
 from app.main import app
 from app.prompts.loader import render_supervisor_classification_prompt, render_supervisor_extraction_prompt
+from app.routers.run_guard import exclusive_run
 from tests import graph_fakes
 from tests.supervisor_fakes import TRANSCRIPT, FakeTools, make_deps, make_graph
 
@@ -266,3 +267,22 @@ def test_lifespan_builds_each_graph_in_its_own_try_except(monkeypatch: pytest.Mo
 
     probe, opened = asyncio.run(_init(monkeypatch, graph_flag=True, supervisor_flag=True, graph_deps=None, supervisor_deps=None))
     assert opened.count == 0 and probe.state.graph is None and probe.state.supervisor_graph is None  # no key: no Postgres opened
+
+
+def test_an_id_that_already_has_a_run_is_409(client: TestClient) -> None:
+    assert client.post(URL, json=BODY).status_code == 200
+    assert client.post(URL, json=BODY).status_code == 409  # it used to answer with the previous project's components
+
+
+@pytest.mark.parametrize("hours", [-5, "abc"])
+def test_an_invalid_adjustment_is_422_and_the_run_can_still_be_approved(paused_client: TestClient, hours: object) -> None:
+    paused_client.post(URL, json=BODY)
+    bad = {"decision": "adjust", "estimate_overrides": {"components": [{"name": "Login", "estimated_hours": hours}]}}
+    assert paused_client.post(f"{URL}/sup-1/resume", json=bad).status_code == 422
+    assert paused_client.post(f"{URL}/sup-1/resume", json={"decision": "approve"}).json()["status"] == "validated"
+
+
+def test_a_decision_while_another_is_running_is_409(paused_client: TestClient) -> None:
+    paused_client.post(URL, json=BODY)
+    with exclusive_run("s14:sup-1"):
+        assert paused_client.post(f"{URL}/sup-1/resume", json={"decision": "approve"}).status_code == 409

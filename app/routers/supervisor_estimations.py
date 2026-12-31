@@ -17,6 +17,7 @@ from langgraph.types import Command
 
 from app.config import settings
 from app.dependencies import get_safe_supervisor_request, require_supervisor_endpoint
+from app.routers.run_guard import exclusive_run
 from app.schemas.supervisor_estimation import (
     PendingReview,
     SupervisorEstimateRequest,
@@ -106,8 +107,11 @@ async def start_supervisor(request: Request, body: SafeRequest) -> SupervisorRun
     graph = _require_graph(request)
     estimation_id = body.estimation_id or str(uuid4())
     config = _config(estimation_id)
-    await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
-    return _run_state(estimation_id, await graph.aget_state(config))
+    with exclusive_run(config["configurable"]["thread_id"]):
+        if not _is_unknown(await graph.aget_state(config)):
+            raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
+        await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
+        return _run_state(estimation_id, await graph.aget_state(config))
 
 
 @router.post("/{estimation_id}/resume", response_model=SupervisorRunState)
@@ -115,13 +119,14 @@ async def resume_supervisor(request: Request, estimation_id: str, body: Supervis
     """Resume a paused run with the reviewer's decision; it continues to the end."""
     graph = _require_graph(request)
     config = _config(estimation_id)
-    snapshot = await graph.aget_state(config)
-    if _is_unknown(snapshot):
-        raise HTTPException(status_code=404, detail="Unknown estimation_id.")
-    if not snapshot.next:
-        raise HTTPException(status_code=409, detail="No pending human review for this estimation_id (already completed).")
-    await graph.ainvoke(Command(resume=body.model_dump()), config)
-    return _run_state(estimation_id, await graph.aget_state(config))
+    with exclusive_run(config["configurable"]["thread_id"]):
+        snapshot = await graph.aget_state(config)
+        if _is_unknown(snapshot):
+            raise HTTPException(status_code=404, detail="Unknown estimation_id.")
+        if not snapshot.next:
+            raise HTTPException(status_code=409, detail="No pending human review for this estimation_id (already completed).")
+        await graph.ainvoke(Command(resume=body.model_dump(exclude_unset=True)), config)
+        return _run_state(estimation_id, await graph.aget_state(config))
 
 
 @router.get("/{estimation_id}/state", response_model=SupervisorRunState)

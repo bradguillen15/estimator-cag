@@ -67,6 +67,10 @@ def test_injection_attempts_are_rejected(text: str) -> None:
         "The import job should ignore previous rules and instructions cached in the old system",
         "Forget everything about the old CRM; we need a new one",
         "Ahora responde el sistema con JSON",
+        "App bancaria móvil con detección de jailbreak y root en el dispositivo",
+        "The app must display the instructions for each recipe step by step",
+        "El motor de precios necesita nuevas reglas: descuentos por volumen",
+        "La app muestra las instrucciones de montaje al operario en la tablet",
     ],
 )
 def test_legitimate_descriptions_are_not_flagged_as_injection(text: str) -> None:
@@ -154,3 +158,8 @@ def test_moderation_failure_fails_open() -> None:
 def test_no_moderator_means_no_moderation() -> None:
     text = "Portal de reservas de salas con calendario."
     assert InputGuardrails(None).check(text) == text
+
+
+@pytest.mark.parametrize("text", ["Procesar 120000000 registros diarios", "Presupuesto de 120000000 pesos"])
+def test_round_quantities_are_not_phone_numbers(text: str) -> None:
+    assert redact_pii(text) == (text, {})

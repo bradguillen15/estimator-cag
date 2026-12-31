@@ -78,7 +78,7 @@ class RagEstimationService:
             log.error("rag_retrieval_failed", error_type=type(exc).__name__, error=str(exc)[:300])
             raise RetrievalError("No se pudo recuperar el contexto histórico.") from exc
 
-        hits = retrieved.results
+        hits = retrieved.results[: k or self._default_k]
         if self._augmentation_enabled:
             hits = augment_hits(hits, compress=self._augmentation_compress, reorder=self._augmentation_reorder)
         context = assemble_context(hits)

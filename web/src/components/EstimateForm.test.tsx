@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { pdf } from '../test/fixtures'
 import { withLocale } from '../test/render'
-import { EstimateForm } from './EstimateForm'
+import { EstimateForm, PENDING_DRAFT_KEY } from './EstimateForm'
 
 const DESCRIPTION = 'Portal interno para reservar salas de reuniones.'
 
@@ -219,6 +219,38 @@ describe('EstimateForm', () => {
     expect(screen.getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue('')
     expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Nivel de detalle')).toHaveValue('detailed')
+  })
+
+  it('keeps the text typed while the estimate was running', async () => {
+    const user = userEvent.setup()
+    const { rerender } = withLocale(<EstimateForm busy={false} onSubmit={vi.fn()} resetKey={0} />)
+    const description = screen.getByLabelText(/transcripción o descripción del proyecto/i)
+    await user.type(description, DESCRIPTION)
+    await user.click(screen.getByRole('button', { name: /generar estimación/i }))
+    await user.clear(description)
+    await user.type(description, 'El siguiente mensaje')
+
+    rerender(<EstimateForm busy={false} onSubmit={vi.fn()} resetKey={1} />)
+
+    expect(description).toHaveValue('El siguiente mensaje')
+  })
+
+  it('restores the unsent text and the options of its conversation', async () => {
+    const user = userEvent.setup()
+    const form = (storageKey: string) => <EstimateForm busy={false} onSubmit={vi.fn()} storageKey={storageKey} />
+    const first = withLocale(form(PENDING_DRAFT_KEY)) // typed before the session exists
+    await user.type(screen.getByLabelText(/transcripción o descripción del proyecto/i), 'Borrador')
+    await user.selectOptions(screen.getByLabelText('Tipo de proyecto'), 'data_pipeline')
+    first.unmount()
+
+    const second = withLocale(form('composer:a'))
+    expect(screen.getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue('Borrador')
+    expect(screen.getByLabelText('Tipo de proyecto')).toHaveValue('data_pipeline')
+    second.unmount()
+
+    withLocale(form('composer:b')) // another conversation starts clean
+    expect(screen.getByLabelText(/transcripción o descripción del proyecto/i)).toHaveValue('')
+    expect(screen.getByLabelText('Tipo de proyecto')).toHaveValue('mobile_app')
   })
 
   it('keeps the critic review off by default and passes it on when toggled', async () => {

@@ -13,13 +13,13 @@ outcome the graph decided (``validated`` / ``needs_review`` / ``rejected``), nul
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class GraphEstimateRequest(BaseModel):
     transcript: str = Field(min_length=100, max_length=50_000)
     estimation_id: str | None = Field(
-        default=None, max_length=128, description="Checkpointer thread id; a re-run with the same id resumes that thread. Random when omitted."
+        default=None, max_length=128, description="Checkpointer thread id; an id that already has a run answers 409. Random when omitted."
     )
 
 
@@ -32,6 +32,36 @@ class GraphResumeRequest(BaseModel):
     """
 
     decision: dict[str, Any] = Field(default_factory=dict)
+
+
+class _TaskEdit(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str = Field(min_length=1)
+    estimated_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class _ModuleEdit(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    name: str = Field(min_length=1)
+    tasks: list[_TaskEdit] = Field(default_factory=list)
+
+
+class _Overrides(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    modules: list[_ModuleEdit] | None = None
+
+
+class StructureDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approved: bool = True
+    modules: list[_ModuleEdit] | None = None
+
+
+class FinalDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    validated: bool = False
+    want_proposal: bool = False
+    estimate_overrides: _Overrides | None = None
 
 
 class PendingGate(BaseModel):

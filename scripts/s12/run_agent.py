@@ -4,17 +4,17 @@
 BILLED (OpenAI Responses API plus query embeddings), never run in tests or CI. It needs Postgres with the corpus
 ingested (``scripts/s10/build_task_corpus.py --ingest`` for the task chunks) and ``OPENAI_API_KEY``.
 
-Cost discipline: debug the loop mechanics cheaply first (simple transcript, ``openai/gpt-5-mini``, effort ``minimal``),
-then run the complex transcript with the defaults (``openai/gpt-5``, effort ``medium``).
+Cost discipline: debug the loop mechanics cheaply first (simple transcript, ``openai/gpt-6.1-terra``, effort ``low``),
+then run the complex transcript with the defaults (``openai/gpt-6.2-sol``, effort ``medium``).
 
-    uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-5-mini --effort minimal
+    uv run python scripts/s12/run_agent.py data/transcripts/session12_simple.txt --model openai/gpt-6.1-terra --effort low
     uv run python scripts/s12/run_agent.py data/transcripts/session12_complex.txt --out docs/session-12-trace-complex.txt
 
 ``--wizard`` runs the two wizard phases the HTTP endpoints serve instead (session 12 live): the agent proposes the
 module -> task structure, then the recovery loop derives hours for EVERY proposed task (the endpoint only sends the tasks
 the deterministic pass could not ground; here every task is sent so the loop is always exercised).
 
-    uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard --model openai/gpt-5-mini
+    uv run python scripts/s12/run_agent.py data/transcripts/session12_meridiano.txt --wizard --model openai/gpt-6.1-terra
 """
 
 from __future__ import annotations

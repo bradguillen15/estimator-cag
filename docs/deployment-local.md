@@ -65,7 +65,8 @@ values in `.env` (meant for `pnpm dev` on the host) are ignored inside the conta
 
    ```bash
    curl -sS http://localhost:3000/api/v1/estimate -H 'Content-Type: application/json' \
-     -d '{"description": "Online store with catalog, cart and card payments."}'
+     -d '{"description": "Online store with catalog, cart and card payments.",
+          "project_type": "web_saas", "detail_level": "medium", "output_format": "phases_table"}'
    ```
 
 5. **Data survives a restart**
@@ -75,8 +76,8 @@ values in `.env` (meant for `pnpm dev` on the host) are ignored inside the conta
    docker compose up -d --wait
    ```
 
-   The named volumes (`estimator_postgres_data`, `redis-data`) keep the indexed corpus and the session/job tables;
-   `docker compose ps` is healthy again without re-indexing.
+   The named volumes (`estimator_postgres_data`, `redis-data`) keep the indexed corpus and the ingestion jobs;
+   conversations do not survive: the sessions live in the memory of the AI service.    `docker compose ps` is healthy again without re-indexing.
 
 ## Development override
 

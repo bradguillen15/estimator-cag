@@ -2,7 +2,7 @@
 
 Two endpoints, one per wizard step the agent conducts around the human review gate. ``/structure`` returns the agent's
 module -> task tree; ``/hours`` runs the deterministic per-task pass and the agent recovers only the tasks it could not
-ground. Both are gated by ``AGENT_ENDPOINT_ENABLED`` (404 when off): a billed gpt-5 loop with no auth here. The input
+ground. Both are gated by ``AGENT_ENDPOINT_ENABLED`` (404 when off): a billed agent loop with no auth here. The input
 guardrails run in the ``get_safe_*`` dependencies, before the agent starts.
 """
 

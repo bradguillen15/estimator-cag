@@ -13,15 +13,19 @@ from uuid import uuid4
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
 from langgraph.types import Command
+from pydantic import ValidationError
 
 from app.config import settings
 from app.dependencies import get_proposal_builder, get_safe_graph_request, require_graph_endpoint
+from app.routers.run_guard import exclusive_run
 from app.schemas.graph_estimation import (
+    FinalDecision,
     GraphEstimateRequest,
     GraphProposalResponse,
     GraphResumeRequest,
     GraphRunState,
     PendingGate,
+    StructureDecision,
 )
 from app.services.graph.agents.proposal import ProposalBuilder
 
@@ -81,8 +85,11 @@ async def start_graph(request: Request, body: SafeRequest) -> GraphRunState:
     graph = _require_graph(request)
     estimation_id = body.estimation_id or str(uuid4())
     config = _config(estimation_id)
-    await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
-    return _run_state(estimation_id, await graph.aget_state(config))
+    with exclusive_run(config["configurable"]["thread_id"]):
+        if (await graph.aget_state(config)).values:
+            raise HTTPException(status_code=409, detail="This estimation_id already has a run; use a new id.")
+        await graph.ainvoke({"transcript": body.transcript, "estimation_id": estimation_id}, config)
+        return _run_state(estimation_id, await graph.aget_state(config))
 
 
 @router.post("/graph/{estimation_id}/resume", response_model=GraphRunState)
@@ -90,11 +97,17 @@ async def resume_graph(request: Request, estimation_id: str, body: GraphResumeRe
     """Resume a paused run with the human's decision; it continues to the next gate or to the end."""
     graph = _require_graph(request)
     config = _config(estimation_id)
-    snapshot = await graph.aget_state(config)
-    if not snapshot.next:
-        raise HTTPException(status_code=409, detail="No pending human gate for this estimation_id (completed or unknown).")
-    await graph.ainvoke(Command(resume=body.decision), config)
-    return _run_state(estimation_id, await graph.aget_state(config))
+    with exclusive_run(config["configurable"]["thread_id"]):
+        snapshot = await graph.aget_state(config)
+        if not snapshot.next:
+            raise HTTPException(status_code=409, detail="No pending human gate for this estimation_id (completed or unknown).")
+        model = StructureDecision if "human_gate_structure" in snapshot.next else FinalDecision
+        try:
+            decision = model.model_validate(body.decision).model_dump(exclude_unset=True)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=exc.errors(include_input=False, include_url=False, include_context=False)) from exc
+        await graph.ainvoke(Command(resume=decision), config)
+        return _run_state(estimation_id, await graph.aget_state(config))
 
 
 @router.get("/graph/{estimation_id}/state", response_model=GraphRunState)

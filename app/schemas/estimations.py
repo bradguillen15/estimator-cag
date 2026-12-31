@@ -1,8 +1,9 @@
 """Request/response contracts for the estimation endpoints."""
 
 from enum import Enum
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class ProjectType(str, Enum):
@@ -41,7 +42,7 @@ class Audience(str, Enum):
 
 
 class EstimationRequest(BaseModel):
-    description: str = Field(min_length=20, max_length=20000)
+    description: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(min_length=20, max_length=20000)
     project_type: ProjectType
     detail_level: DetailLevel
     output_format: OutputFormat

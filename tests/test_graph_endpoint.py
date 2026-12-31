@@ -11,6 +11,7 @@ from app.config import Settings
 from app.dependencies import get_proposal_builder
 from app.exceptions import LLMProviderError
 from app.main import app
+from app.routers.run_guard import exclusive_run
 from app.services.graph.schemas import CommercialProposal
 from tests.graph_fakes import FakeStructuredProvider, make_deps, make_graph
 
@@ -161,3 +162,45 @@ def test_proposal_llm_failure_is_a_502(client: TestClient) -> None:
 def test_proposal_is_404_when_the_feature_is_off(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dependencies.settings, "graph_proposal_enabled", False)
     assert client.post(f"{URL}/est-1/proposal").status_code == 404
+
+
+def test_an_id_that_already_has_a_run_is_409(client: TestClient) -> None:
+    _start(client)
+    client.post(f"{URL}/est-1/resume", json={"decision": {"approved": False}})
+    assert client.post(URL, json=BODY).status_code == 409  # it used to restart the thread and stay "rejected"
+
+
+@pytest.mark.parametrize(
+    "decision", [{"aproved": False}, {"modules": [{"tasks": [{"name": "Login"}]}]}, {"modules": [{"name": "M", "tasks": [{}]}]}]
+)
+def test_an_invalid_structure_decision_is_422_and_the_run_can_still_be_approved(client: TestClient, decision: dict[str, Any]) -> None:
+    _start(client)
+    assert client.post(f"{URL}/est-1/resume", json={"decision": decision}).status_code == 422
+    run = client.post(f"{URL}/est-1/resume", json={"decision": {"approved": True}}).json()
+    assert run["pending_gate"]["gate"] == "final_review"
+
+
+@pytest.mark.parametrize("hours", [-40, "cuarenta"])
+def test_invalid_hours_are_422_and_can_be_corrected(client: TestClient, hours: object) -> None:
+    def decision(value: object) -> dict[str, Any]:
+        modules = [{"name": "M", "tasks": [{"name": "Login", "estimated_hours": value}]}]
+        return {"decision": {"validated": True, "estimate_overrides": {"modules": modules}}}
+
+    _start(client)
+    client.post(f"{URL}/est-1/resume", json={"decision": {"approved": True}})
+    assert client.post(f"{URL}/est-1/resume", json=decision(hours)).status_code == 422
+    done = client.post(f"{URL}/est-1/resume", json=decision(40)).json()
+    assert done["status"] == "validated" and done["estimate"]["total_engineer_hours"] == 40.0
+
+
+def test_a_decision_while_another_is_running_is_409(client: TestClient) -> None:
+    _start(client)
+    with exclusive_run("est-1"):
+        assert client.post(f"{URL}/est-1/resume", json={"decision": {"approved": False}}).status_code == 409
+    assert client.post(f"{URL}/est-1/resume", json={"decision": {"approved": False}}).json()["status"] == "rejected"
+
+
+def test_a_nul_character_in_the_transcript_is_dropped(client: TestClient) -> None:
+    run = client.post(URL, json={**BODY, "transcript": BODY["transcript"] + "\x00"})
+    assert run.status_code == 200
+    assert "\x00" not in app.state.graph.get_state({"configurable": {"thread_id": "est-1"}}).values["transcript"]

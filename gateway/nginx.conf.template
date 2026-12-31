@@ -13,7 +13,7 @@ server {
     root /usr/share/nginx/html;
 
     # Estimates accept PDF/.docx attachments.
-    client_max_body_size 25m;
+    client_max_body_size 27m;
 
     # Gateway liveness (does not touch the AI service).
     location = /gateway-health {

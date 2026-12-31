@@ -261,3 +261,17 @@ def test_cache_is_scoped_by_prompt_version(client: TestClient, fake_provider: Fa
     client.post("/api/v1/estimate?prompt_version=v3", json=VALID_REQUEST)
 
     assert len(fake_provider.calls) == 2
+
+
+def test_a_blank_description_is_422(client: TestClient, fake_provider: FakeProvider) -> None:
+    body = {"description": " " * 25, "project_type": "web_saas", "detail_level": "medium", "output_format": "phases_table"}
+    assert client.post("/api/v1/estimate", json=body).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("path", "content"), [("/api/v1/estimate", '{"description": "\\ud83d"}'), ("/search", '{"query": "tienda", "k": NaN}')]
+)
+def test_values_that_cannot_be_echoed_as_json_are_422_not_500(client: TestClient, path: str, content: str) -> None:
+    response = client.post(path, content=content, headers={"content-type": "application/json"})
+    assert response.status_code == 422
+    assert all("input" not in error for error in response.json()["detail"])

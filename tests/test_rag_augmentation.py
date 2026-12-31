@@ -14,9 +14,9 @@ def _hit(chunk_id: int, content: str = "x") -> SearchHit:
     )
 
 
-def test_extract_keeps_figure_and_id_lines_only() -> None:
+def test_extract_keeps_name_figure_and_id_lines_only() -> None:
     text = "Some prose about the client.\nComponent: Booking\nEstimated hours: 40\nNOTE::urgent\nMore filler"
-    assert extract_key_points(text) == "Estimated hours: 40\nNOTE::urgent"
+    assert extract_key_points(text) == "Component: Booking\nEstimated hours: 40\nNOTE::urgent"
 
 
 def test_extract_never_empties_a_chunk() -> None:

@@ -129,6 +129,7 @@ class Session:
     last_audience_rule: str | None = None
     turn_count: int = 0  # turns recorded so far; unlike ``turns`` it is not capped by the window
     last_observation: TurnObservation | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)  # guards the metadata read-modify-write
 
     def record_turn(
         self, user_content: str, assistant_content: str, display: TurnRecord | None = None

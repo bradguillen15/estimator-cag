@@ -11,7 +11,7 @@ uv sync                                          # fpdf2 is a dev dependency (PD
 uv run python -m evals.stress.fixtures.build_pdfs   # optional: the runner builds missing PDFs itself
 
 # Live server (recommended). Use ONE cheap model so cost is comparable:
-LLM_MODELS='["openai/gpt-4o-mini"]' uv run uvicorn app.main:app &
+LLM_MODELS=openai/gpt-4o-mini uv run uvicorn app.main:app &
 uv run python -m evals.stress.run \
     --http http://localhost:8000 \
     --scenarios growing,pivot,contradiction \
@@ -41,7 +41,7 @@ deterministic (no LLM judge).
 
 | Setting               | Value                          |
 |-----------------------|--------------------------------|
-| `LLM_MODELS`          | _e.g. `["openai/gpt-4o-mini"]`_ |
+| `LLM_MODELS`          | _e.g. `openai/gpt-4o-mini` (comma-separated)_ |
 | `SESSION_MAX_TURNS`   | _6 (default)_                  |
 | Scenarios             | growing, pivot, contradiction  |
 | Attachment sizes (KB) | 0, 5, 20, 50, 100              |

@@ -53,6 +53,21 @@ describe('App', () => {
     expect(createSessionMock).toHaveBeenCalledTimes(1)
   })
 
+  it('warns before a reload only while an estimate is running', async () => {
+    let finish: (value: ReturnType<typeof sessionEstimate>) => void = () => {}
+    estimateMock.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const user = await fillForm()
+    const reload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    expect(reload()).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: 'Generar estimación' }))
+    expect(reload()).toBe(true)
+
+    finish(sessionEstimate({ text: '## Estimación: Gimnasio' }))
+    await screen.findByRole('heading', { name: 'Estimación: Gimnasio' })
+    expect(reload()).toBe(false)
+  })
+
   it('submits through the session endpoint with the files and shows the estimation and memory', async () => {
     estimateMock.mockResolvedValue(sessionEstimate({ text: '## Estimación: Gimnasio', history_turns: 1 }))
     const user = await fillForm()

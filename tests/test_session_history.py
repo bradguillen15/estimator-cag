@@ -1,7 +1,13 @@
 """Session turns replay the history window: messages sent to the LLM and what the history keeps."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 from fastapi.testclient import TestClient
 
+from app.schemas.sessions import ProjectMetadata
+from app.services.metadata_extractor import MetadataExtractor
 from app.services.sessions import ConversationHistory, Session, SessionStore
 from tests.conftest import VALID_REQUEST, FakeProvider
 from tests.test_attachments import _pdf
@@ -105,3 +111,19 @@ def test_display_turns_store_what_was_typed_and_attachment_names_not_their_text(
     assert second.attachment_names == ()
     body = client.get(f"/api/v1/sessions/{session.session_id}").json()
     assert [t["attachment_names"] for t in body["turns"]] == [["spec.pdf"], []]
+
+
+def test_simultaneous_turns_do_not_lose_each_others_facts(
+    client: TestClient, session_store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow_update(self: MetadataExtractor, known: ProjectMetadata, description: str, *_: object) -> ProjectMetadata:
+        time.sleep(0.1)  # the LLM call: both turns are inside it at once without the lock
+        return known.model_copy(update={"mentioned_technologies": [*known.mentioned_technologies, description.split()[0]]})
+
+    monkeypatch.setattr(MetadataExtractor, "update", slow_update)
+    session = session_store.create()
+    turns = [{**FORM, "transcript": f"{tech} es parte del proyecto de reservas"} for tech in ("React", "Kafka")]
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda form: _post(client, session, data=form), turns))
+
+    assert sorted(session.metadata.mentioned_technologies) == ["Kafka", "React"]

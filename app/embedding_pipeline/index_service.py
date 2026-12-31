@@ -97,7 +97,7 @@ class CorpusIndexService:
                 self._jobs_call(lambda repo: repo.set_documents_count(job_id, count))
 
             result = await self.expand(documents, document_type=document_type, on_progress=progress)
-            await self._job_write(lambda repo: repo.mark_completed(job_id, documents_count=result.documents_indexed))
+            await self._job_write(lambda repo: repo.mark_completed(job_id, documents_count=result.documents_indexed + result.documents_skipped))
         except Exception as exc:  # noqa: BLE001 — record the failure, keep the details in the log.
             log.error("corpus_expansion_failed", job_id=str(job_id), error_type=type(exc).__name__, error=str(exc)[:400])
             try:

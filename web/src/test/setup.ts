@@ -7,6 +7,7 @@ import { setLocale } from '../i18n/locale'
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  sessionStorage.clear()
   setLocale('es')
   document.documentElement.lang = 'es'
   delete document.documentElement.dataset.theme

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent } from 'react'
 
 import { DESCRIPTION_MAX, DESCRIPTION_MIN, MAX_ATTACHMENTS } from '../api/types'
@@ -14,37 +14,75 @@ interface EstimateFormProps {
   followUp?: boolean
   /** Bump to clear the typed text and attachments (the options stay), e.g. after a successful send. */
   resetKey?: number
+  /** Where this conversation keeps its unsent text and options (sessionStorage). */
+  storageKey?: string
 }
 
-export function EstimateForm({ busy, onSubmit, followUp = false, resetKey = 0 }: EstimateFormProps) {
+interface Draft {
+  description: string
+  projectType: ProjectType
+  detailLevel: DetailLevel
+  outputFormat: OutputFormat
+  audience: Audience | 'auto'
+  review: boolean
+}
+
+/** Until the session exists the form saves here; the session then takes it over. */
+export const PENDING_DRAFT_KEY = 'composer:pending'
+
+function readDraft(key?: string): Partial<Draft> {
+  try {
+    const stored = key && (sessionStorage.getItem(key) ?? sessionStorage.getItem(PENDING_DRAFT_KEY))
+    return JSON.parse(stored || '{}') as Partial<Draft>
+  } catch {
+    return {}
+  }
+}
+
+export function EstimateForm({ busy, onSubmit, followUp = false, resetKey = 0, storageKey }: EstimateFormProps) {
   const t = useT()
   const locale = useLocale()
-  const [description, setDescription] = useState('')
-  const [projectType, setProjectType] = useState<ProjectType>('mobile_app')
-  const [detailLevel, setDetailLevel] = useState<DetailLevel>('medium')
-  const [outputFormat, setOutputFormat] = useState<OutputFormat>('phases_table')
-  const [audience, setAudience] = useState<Audience | 'auto'>('auto')
-  const [review, setReview] = useState(false)
+  const [saved] = useState(() => readDraft(storageKey))
+  const [description, setDescription] = useState(saved.description ?? '')
+  const [projectType, setProjectType] = useState<ProjectType>(saved.projectType ?? 'mobile_app')
+  const [detailLevel, setDetailLevel] = useState<DetailLevel>(saved.detailLevel ?? 'medium')
+  const [outputFormat, setOutputFormat] = useState<OutputFormat>(saved.outputFormat ?? 'phases_table')
+  const [audience, setAudience] = useState<Audience | 'auto'>(saved.audience ?? 'auto')
+  const [review, setReview] = useState(saved.review ?? false)
   const [files, setFiles] = useState<File[]>([])
   const [capped, setCapped] = useState(false)
   const [rejected, setRejected] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [seenResetKey, setSeenResetKey] = useState(resetKey)
+  const [sent, setSent] = useState<{ text: string; files: File[] } | null>(null)
 
   if (seenResetKey !== resetKey) {
     // Adjusting state during render: clears the draft without remounting (options are kept).
     setSeenResetKey(resetKey)
-    setDescription('')
-    setFiles([])
+    // Only what was sent is cleared: text typed while the estimate was running stays.
+    if (!sent || description === sent.text) setDescription('')
+    if (!sent || files === sent.files) setFiles([])
     setCapped(false)
     setRejected(false)
   }
+
+  useEffect(() => {
+    if (!storageKey) return
+    const draft: Draft = { description, projectType, detailLevel, outputFormat, audience, review }
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(draft))
+      if (storageKey !== PENDING_DRAFT_KEY) sessionStorage.removeItem(PENDING_DRAFT_KEY)
+    } catch {
+      // Storage can be blocked or full: the form still works, it just does not remember.
+    }
+  }, [storageKey, description, projectType, detailLevel, outputFormat, audience, review])
 
   const length = description.trim().length
   const valid = length >= DESCRIPTION_MIN && length <= DESCRIPTION_MAX
 
   const submit = () => {
     if (!valid || busy) return
+    setSent({ text: description, files })
     onSubmit(
       {
         description: description.trim(),

@@ -156,7 +156,7 @@
     @apply my-5 border-line;
   }
   .md table {
-    @apply my-2 mb-4 w-full border-collapse text-[13.5px];
+    @apply my-2 mb-4 block w-full overflow-x-auto border-collapse text-[13.5px];
   }
   .md th,
   .md td {

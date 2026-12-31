@@ -66,7 +66,7 @@ tests). `BudgetComponent.module` is optional and, when set, shows up in the chun
 `/estimate`: input guardrails (`get_safe_rag_request`) → `RagEstimationService` → retrieval (config C: vector + rerank, cut at
 `RAG_RETRIEVAL_K`) → `context_assembler` (each chunk in a `<source chunk_id document_id budget_id>` element; the ids given to the
 model come back as `retrieved_chunk_ids`) → `complete_structured(schema=RagEstimate)` with the versioned prompt `prompts/rag/<RAG_PROMPT_VERSION>/`.
-Between retrieval and assembly, `services/rag/augmentation.py` (flags `AUGMENTATION_*`) compresses each chunk to its figure/id lines and edge-loads the order (ids preserved, so citations still verify).
+Between retrieval and assembly, `services/rag/augmentation.py` (flags `AUGMENTATION_*`) compresses each chunk to its name/figure/id lines and edge-loads the order (ids preserved, so citations still verify).
 After generation, `services/rag/hallucination.py` (`HALLUCINATION_GATE_ENABLED`) grades each grounded line against the hours its cited chunks record (numeric anchor, `HALLUCINATION_NUMERIC_TOLERANCE`)
 plus one batched strict judge call (`HALLUCINATION_JUDGE_MODEL`; a judge failure falls back to anchor-only); any degraded line lowers confidence to `low` and the verdict is the optional `hallucination_report` of the response.
 Nothing retrieved = the insufficient-context answer without an LLM call; the model may also declare it (no invented numbers).
@@ -79,7 +79,7 @@ line as grounded / dangling (cites a chunk id that was not retrieved) / insuffic
 
 Estimation agent (session 12 pre-work, `services/agent/` + `services/llm/responses.py`; the one-shot `EstimationAgent` has no HTTP endpoint on purpose,
 the wizard phases below do, gated): `EstimationAgent.run(transcript)` is a manual reason → act → observe loop over the OpenAI Responses API
-(`AGENT_MODEL=openai/gpt-5`, `AGENT_REASONING_EFFORT=medium`). The only LLM door is the `ResponsesLLMProvider` Protocol
+(`AGENT_MODEL=openai/gpt-6.2-sol`, `AGENT_REASONING_EFFORT=medium`). The only LLM door is the `ResponsesLLMProvider` Protocol
 (`LiteLLMResponsesProvider` over `litellm.aresponses`, normalized `ResponsesTurn`/`ToolCall`; the reasoning summary comes from
 `reasoning={effort, summary: auto}`). Tools (`tools.py`, flat strict schemas): `search_budgets` wraps the RAG retriever (config C, vector +
 rerank, `AGENT_SEARCH_K`), `calculate_estimate` (median + 15% contingency) and `validate_estimate` are pure. The loop chains turns on
@@ -108,8 +108,8 @@ Estimation graph (session 13, `services/graph/` + `routers/graph_estimations.py`
 (collaborators arrive in `GraphDeps`, bound in `build.py`), each body inside a `logfire.span("node: ...")`; a gate calls `interrupt()` first and writes no reducer
 channel after it. LLM calls go through `StructuredLLMProvider.complete_structured` (prompts: `app/prompts/graph/v1/`); hours stay deterministic and never come from
 model text. Robustness (`resilience.py`): per-node `timeout`, `RetryPolicy` on transient errors only, and an `error_handler` that ends the run `needs_review` through the
-`fallback` node (a failed hours branch degrades to an unmatched row; a failed proposal keeps the status). Rejecting gate 1 ends `rejected`. The router is a conversation:
-start (runs to gate 1), `/{id}/resume` (409 when not paused), `/{id}/state` (404 unknown), `/{id}/proposal` (stateless, `get_proposal_builder`). The `AsyncPostgresSaver` lives in
+`fallback` node (a failed hours branch degrades to an unmatched row; a failed proposal keeps the status). Rejecting gate 1 ends `rejected`. The router is a conversation (`routers/run_guard.py`: one request at a time per id, else 409; decisions are validated, 422):
+start (runs to gate 1; 409 when the id already has a run), `/{id}/resume` (409 when not paused), `/{id}/state` (404 unknown), `/{id}/proposal` (stateless, `get_proposal_builder`). The `AsyncPostgresSaver` lives in
 `persistence/checkpointer.py` (`thread_id` = `estimation_id`); the lifespan opens it and builds the graph into `app.state.graph` only when `GRAPH_ENDPOINT_ENABLED`
 (failure = `graph_init_failed`, graph `None`, endpoint 503). The router is gated by `require_graph_endpoint` (404 before body validation) and `get_safe_graph_request` (guardrails).
 `app/observability.py` boots Logfire (idempotent, never raises, exports only with `LOGFIRE_TOKEN`). Run (billed): `scripts/s13/run_graph.py [--memory] [--auto-approve [--proposal]]`.

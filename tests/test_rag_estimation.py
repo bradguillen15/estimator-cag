@@ -162,3 +162,8 @@ def test_route_maps_retrieval_failure_to_502() -> None:
 
 def test_route_without_openai_key_is_500() -> None:
     assert _client(None).post("/api/v1/estimate/rag", json={"description": DESCRIPTION}).status_code == 500
+
+
+def test_only_k_chunks_reach_the_model_even_if_the_retriever_returns_more() -> None:
+    result = asyncio.run(_service(FakeRetriever([_hit(1), _hit(2), _hit(3)]), FakeStructured()).estimate(DESCRIPTION, k=1))
+    assert result.retrieved_chunk_ids == [1]
