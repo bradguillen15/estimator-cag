@@ -217,7 +217,7 @@ def get_estimation_agent() -> EstimationAgent | None:
 
 
 def require_agent_endpoint() -> None:
-    """Gate of ``/estimate/agent/*``: a billed gpt-5 loop with no auth here, so it answers 404 unless ``AGENT_ENDPOINT_ENABLED``."""
+    """Gate of ``/estimate/agent/*``: a billed agent loop with no auth here, so it answers 404 unless ``AGENT_ENDPOINT_ENABLED``."""
     if not settings.agent_endpoint_enabled:
         raise HTTPException(status_code=404, detail="Not Found")
 
